@@ -17,6 +17,10 @@ function makeStubFetcher(issuesByProject: Record<string, JiraIssue[]>): JiraFetc
   };
 }
 
+/** The site's field list is read before a search; this site has no bug fields. */
+const noBugFields = { ok: true, async json() { return []; } };
+const isFieldList = (url: unknown): boolean => String(url).endsWith("/rest/api/3/field");
+
 /** Build a minimal ADF paragraph node wrapping the given text. */
 function adfParagraph(text: string): unknown {
   return {
@@ -194,7 +198,9 @@ describe("buildJiraFetcher (HTTP wiring + ADF mapping)", () => {
         return { issues: [rawIssue], isLast: true };
       },
     };
-    const fetchImpl = jest.fn(async () => fakeResponse) as unknown as typeof fetch;
+    const fetchImpl = jest.fn(async (url: string) =>
+      isFieldList(url) ? noBugFields : fakeResponse,
+    ) as unknown as typeof fetch;
     const fetcher = buildJiraFetcher(
       { baseUrl: "https://example.atlassian.net", email: "a@b.c", apiToken: "tok" },
       fetchImpl,
@@ -210,7 +216,7 @@ describe("buildJiraFetcher (HTTP wiring + ADF mapping)", () => {
     expect(issues[0].commentTexts[0]).toContain("Bumped the TTL");
     expect(issues[0].projectKey).toBe("PROJ");
 
-    const callArgs = (fetchImpl as unknown as jest.Mock).mock.calls[0];
+    const callArgs = (fetchImpl as unknown as jest.Mock).mock.calls[1];
     const url = callArgs[0] as string;
     const init = callArgs[1] as { headers: Record<string, string> };
     // New JQL search endpoint at the site ROOT — no /wiki, not the removed /search?.
@@ -248,7 +254,9 @@ describe("buildJiraFetcher (HTTP wiring + ADF mapping)", () => {
     // Page 1 hands back cursor "t1"; page 2 is the last page (no cursor).
     const responses = [page(0, 100, "t1", false), page(100, 100, undefined, true)];
     let call = 0;
-    const fetchImpl = jest.fn(async () => responses[call++]) as unknown as typeof fetch;
+    const fetchImpl = jest.fn(async (url: string) =>
+      isFieldList(url) ? noBugFields : responses[call++],
+    ) as unknown as typeof fetch;
 
     const fetcher = buildJiraFetcher(
       { baseUrl: "https://example.atlassian.net/", email: "a@b.c", apiToken: "tok" },
@@ -256,11 +264,13 @@ describe("buildJiraFetcher (HTTP wiring + ADF mapping)", () => {
     );
     const issues = await fetcher.fetchIssues("PROJ");
 
-    // 100 + 100 accumulated; loop stops on isLast:true (no 3rd fetch).
+    // 100 + 100 accumulated; loop stops on isLast:true (no 3rd search).
     expect(issues).toHaveLength(200);
-    expect((fetchImpl as unknown as jest.Mock).mock.calls).toHaveLength(2);
+    const urls = (fetchImpl as unknown as jest.Mock).mock.calls
+      .map((c) => c[0] as string)
+      .filter((url) => !isFieldList(url));
+    expect(urls).toHaveLength(2);
 
-    const urls = (fetchImpl as unknown as jest.Mock).mock.calls.map((c) => c[0] as string);
     // First request omits the cursor; second carries nextPageToken=t1.
     expect(urls[0]).not.toContain("nextPageToken");
     expect(urls[1]).toContain("nextPageToken=t1");
