@@ -101,7 +101,7 @@ describe("outbox", () => {
     texts.forEach((text, i) => put(`t${i}`, { text }));
     const threads = [{ thread: "A" }, { thread: 1 }, { thread: "f2" }, { thread: undefined }, { also_channel: true }];
     [...threads, { also_channel: 1, thread: "a" }, { v: 2 }, { id: "other" }, { more: 1 }].forEach((over, i) => put(`f${i}`, over));
-    const latin = Buffer.from(JSON.stringify({ ...RED, id: "raw4", text: "é" }), "latin1");
+    const latin = Buffer.from(JSON.stringify({ ...RED, id: "raw4", text: "\u00e9" }), "latin1");
     ["", "null", "[]", "{", latin].forEach((data, i) => file(`raw${i}.json`, data));
     for (const id of ["-a", "Aa", "a.b", "a".repeat(81)]) put(id);
     file("a.txt", JSON.stringify({ ...RED, id: "a" }));
