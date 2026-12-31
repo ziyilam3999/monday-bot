@@ -103,18 +103,11 @@ export interface JiraSyncResult {
  * that is a plain string, a `{ type: "text", text }` leaf, a container with a
  * `content` array, or null/undefined.
  *
- * Block-level nodes are joined with newlines; inline nodes with the empty
- * string. Excess whitespace is collapsed and the result trimmed.
+ * The runs inside a block are joined as they stand, so a marked part of a word
+ * stays in its word. A node with `content` and a hard break end their line; a
+ * node without text (mention, emoji, link card) leaves a space. Excess
+ * whitespace is collapsed and the result trimmed.
  */
-const ADF_BLOCK_TYPES = new Set([
-  "paragraph",
-  "heading",
-  "listItem",
-  "bulletList",
-  "orderedList",
-  "blockquote",
-  "codeBlock",
-]);
 
 export function adfToText(node: unknown): string {
   return collapse(walkAdf(node));
@@ -132,20 +125,16 @@ function walkAdf(node: unknown): string {
   }
 
   if (Array.isArray(n.content)) {
-    const isBlock = typeof n.type === "string" && ADF_BLOCK_TYPES.has(n.type);
-    const sep = isBlock ? "\n" : "";
-    return (n.content as unknown[]).map(walkAdf).join(sep);
+    return `${(n.content as unknown[]).map(walkAdf).join("")}\n`;
   }
 
-  return "";
+  return n.type === "hardBreak" ? "\n" : " ";
 }
 
 function collapse(text: string): string {
   return text
     .replace(/[ \t]+/g, " ")
-    .replace(/ *\n *\n+ */g, "\n")
-    .replace(/ *\n */g, "\n")
-    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n[ \n]*/g, "\n")
     .trim();
 }
 

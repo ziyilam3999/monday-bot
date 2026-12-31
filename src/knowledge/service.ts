@@ -31,8 +31,8 @@ const NO_DOCUMENTS_ANSWER =
  * #3299 — exact-key lookup leg. A question that NAMES an issue key pins that
  * issue's chunks first (or live-fetches exactly that issue when unindexed).
  * Bounds: at most MAX_NAMED_KEYS distinct keys resolved per question;
- * <= MAX_CHUNKS_PER_NAMED_SOURCE chunks per named source (its first three
- * passages and its last, so long text does not hide the end of the comments);
+ * <= MAX_CHUNKS_PER_NAMED_SOURCE chunks per named source (its first two
+ * passages and its last two, so long text does not hide the last comment);
  * the named chunks DISPLACE the vector tail (total context
  * stays topK — they never grow it); each live fetch is time-boxed
  * (LIVE_FETCH_TIMEOUT_MS) and the whole live leg of one question carries a
@@ -46,7 +46,7 @@ const MAX_CHUNKS_PER_NAMED_SOURCE = 4;
 const pickNamed = <T>(all: T[]): T[] =>
   all.length <= MAX_CHUNKS_PER_NAMED_SOURCE
     ? all
-    : [...all.slice(0, MAX_CHUNKS_PER_NAMED_SOURCE - 1), all[all.length - 1]];
+    : [...all.slice(0, MAX_CHUNKS_PER_NAMED_SOURCE - 2), ...all.slice(-2)];
 const LIVE_FETCH_TIMEOUT_MS = 5_000;
 const LIVE_LEG_DEADLINE_MS = 10_000;
 

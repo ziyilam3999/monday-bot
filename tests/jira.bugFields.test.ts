@@ -152,14 +152,14 @@ test("the live fetch gives the model the bug fields and keeps the first good lis
   expect(warn).toHaveBeenCalledTimes(1); // the third question reads no list
 });
 
-test("a named ticket gives its first three passages and its last, live or indexed", async () => {
+test("a named ticket gives its first two passages and its last two, live or indexed", async () => {
   const big = ticket("DEMO-1", { customfield_3: long("Step"), description: long("Part") });
   const { load, ask } = await bot(site(() => reply(FIELDS), { issues: [big] }).fetchImpl);
   const live = await ask();
   const all = await load();
   expect(all).toHaveLength(5); // one more than is given
   expect(all[all.length - 1]).toContain("Fixed by a null check.");
-  expect(live).toEqual([...all.slice(0, 3), all[all.length - 1]]);
+  expect(live).toEqual([...all.slice(0, 2), ...all.slice(-2)]);
   expect(await ask()).toEqual(live);
 });
 
