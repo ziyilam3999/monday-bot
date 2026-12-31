@@ -15,6 +15,7 @@ import { ConfluenceFetcher } from "./confluence/sync";
 import { JiraFetcher } from "./jira/sync";
 import { SlackAdapter, AppFactory } from "./slack/adapter";
 import { resolveModel } from "./llm/modelConfig";
+import { llmAuthMode } from "./llm/anthropicClient";
 import { AdminService } from "./slack/commands";
 import { TelegramAdapter } from "./telegram/adapter";
 import { HttpTelegramTransport, TelegramTransport } from "./telegram/transport";
@@ -408,6 +409,7 @@ if (require.main === module) {
   // log grep must match the id we asked for. Printed after loadEnvFile so an
   // .env override is reflected.
   console.log(`llm-model: ${resolveModel()}`);
+  console.log(`llm-auth: ${llmAuthMode()}`);
   // Layer B (#1372): WARN loudly (never throw) if the optional defect-search
   // scope env is blank, so the silent whole-site fallback can't go unnoticed.
   warnIfDefectScopeUnset();

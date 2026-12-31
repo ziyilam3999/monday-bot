@@ -1,3 +1,4 @@
+/** What the real client library would send. No network, made-up values. */
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,63 +23,64 @@ jest.mock("node:child_process", () => {
   };
 });
 
-import { getClient, resetClient } from "../src/llm/anthropicClient";
+// The real library, not the stub jest.config.js maps in.
+jest.mock("@anthropic-ai/sdk", () => jest.requireActual("../node_modules/@anthropic-ai/sdk"));
 
-function writeOAuth(home: string, expiresAtMs: number) {
-  const dotclaude = join(home, ".claude");
-  mkdirSync(dotclaude, { recursive: true });
-  writeFileSync(
-    join(dotclaude, ".credentials.json"),
-    JSON.stringify({
-      claudeAiOauth: {
-        accessToken: "oauth-token-stub",
-        expiresAt: expiresAtMs,
-      },
-    }),
-  );
-}
+import { getClient, llmAuthMode, resetClient } from "../src/llm/anthropicClient";
+
+const SIGN_IN = JSON.stringify({
+  claudeAiOauth: { accessToken: "made-up-sign-in", expiresAt: Date.now() + 60 * 60 * 1000 },
+});
 
 describe("anthropicClient.getClient", () => {
-  const originalApiKey = process.env.ANTHROPIC_API_KEY;
+  const saved = { ...process.env };
+  const savedFetch = globalThis.fetch;
+  const platform = process.platform;
+  const fakeFetch = jest.fn();
 
   beforeEach(() => {
     resetClient();
     delete process.env.ANTHROPIC_API_KEY;
+    // A sign-in in each place one was, or could be, read from.
+    process.env.ANTHROPIC_AUTH_TOKEN = "made-up-env-token";
     currentHome = mkdtempSync(join(tmpdir(), "monday-ac06-"));
-    // F6 mirror — default: Keychain probe throws (matches non-darwin / missing entry).
-    // Tests that exercise the Keychain fallback override per-case via mockImplementationOnce.
-    mockExecFileSync.mockReset();
-    mockExecFileSync.mockImplementation(() => {
-      throw new Error("security: SecKeychainSearchCopyNext: The specified item could not be found");
-    });
+    mkdirSync(join(currentHome, ".claude"));
+    writeFileSync(join(currentHome, ".claude", ".credentials.json"), SIGN_IN);
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    mockExecFileSync.mockReset().mockReturnValue(SIGN_IN);
+    fakeFetch.mockReset().mockImplementation(
+      async () => new Response("{}", { headers: { "content-type": "application/json" } }),
+    );
+    globalThis.fetch = fakeFetch as unknown as typeof fetch;
   });
 
   afterAll(() => {
-    if (originalApiKey === undefined) delete process.env.ANTHROPIC_API_KEY;
-    else process.env.ANTHROPIC_API_KEY = originalApiKey;
+    process.env = saved;
+    globalThis.fetch = savedFetch;
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
     resetClient();
   });
 
-  test("returns a client when a valid OAuth token is present", () => {
-    writeOAuth(currentHome, Date.now() + 60 * 60 * 1000);
-    expect(getClient()).toBeDefined();
+  test("the API key goes out, and no sign-in token", async () => {
+    process.env.ANTHROPIC_API_KEY = " made-up-key ";
+    await getClient().messages.create({
+      model: "made-up-model",
+      max_tokens: 1,
+      messages: [{ role: "user", content: "hi" }],
+    });
+    const headers = new Headers(fakeFetch.mock.calls[0][1].headers);
+    expect(headers.get("x-api-key")).toBe("made-up-key");
+    expect(headers.get("authorization")).toBeNull();
+    expect(llmAuthMode()).toBe("api-key");
   });
 
-  test("falls back to ANTHROPIC_API_KEY when OAuth is missing", () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test-stub";
-    expect(getClient()).toBeDefined();
-  });
-
-  test("falls back to API key when OAuth is expired", () => {
-    writeOAuth(currentHome, Date.now() - 60 * 1000);
-    process.env.ANTHROPIC_API_KEY = "sk-test-stub";
-    expect(getClient()).toBeDefined();
-  });
-
-  test("throws a clear error when both OAuth and API key are absent", () => {
-    expect(() => getClient()).toThrow(
-      /OAuth.*ANTHROPIC_API_KEY|ANTHROPIC_API_KEY.*OAuth/i,
-    );
+  test.each([undefined, "", "  "])("with API key %j there is no client, whatever sign-in is stored", (key) => {
+    if (key !== undefined) process.env.ANTHROPIC_API_KEY = key;
+    expect(() => getClient()).toThrow("ANTHROPIC_API_KEY is not set");
+    currentHome = join(currentHome, "empty");
+    expect(() => getClient()).toThrow("ANTHROPIC_API_KEY is not set");
+    expect(mockExecFileSync).not.toHaveBeenCalled();
+    expect(llmAuthMode()).toBe("none");
   });
 
   test("caches the client across calls until reset", () => {
@@ -89,87 +91,5 @@ describe("anthropicClient.getClient", () => {
     resetClient();
     const c = getClient();
     expect(c).not.toBe(a);
-  });
-});
-
-// ── F6 mirror — macOS Keychain fallback in readOAuthToken() ────────────────
-//
-// On darwin, Claude Code stores OAuth in Keychain rather than on disk. When
-// the file read fails AND we are on darwin, anthropicClient shells out to
-// /usr/bin/security to fetch the blob (same JSON shape). Mirrors forge-harness
-// anthropic.ts v0.40.5.
-//
-// Test isolation: per-test Object.defineProperty(process, "platform", ...)
-// with afterEach restore. process.platform is read-only on Node 20+, so
-// configurable: true is required for the setter to succeed.
-
-describe("F6 — readOAuthToken() falls back to macOS Keychain on darwin", () => {
-  const ORIGINAL_PLATFORM = process.platform;
-  const originalApiKey = process.env.ANTHROPIC_API_KEY;
-
-  function setPlatform(platform: NodeJS.Platform): void {
-    Object.defineProperty(process, "platform", { value: platform, configurable: true });
-  }
-
-  beforeEach(() => {
-    resetClient();
-    delete process.env.ANTHROPIC_API_KEY;
-    // Fresh tmp home that does NOT contain ~/.claude/.credentials.json so the
-    // file read fails and the Keychain fallback path triggers.
-    currentHome = mkdtempSync(join(tmpdir(), "monday-f6-"));
-    mockExecFileSync.mockReset();
-  });
-
-  afterEach(() => {
-    Object.defineProperty(process, "platform", { value: ORIGINAL_PLATFORM, configurable: true });
-  });
-
-  afterAll(() => {
-    if (originalApiKey === undefined) delete process.env.ANTHROPIC_API_KEY;
-    else process.env.ANTHROPIC_API_KEY = originalApiKey;
-    resetClient();
-  });
-
-  function keychainBlob(accessToken: string, expiresAt: number): string {
-    return JSON.stringify({ claudeAiOauth: { accessToken, expiresAt } });
-  }
-
-  test("(i) darwin + Keychain returns valid JSON blob → getClient() builds a client", () => {
-    setPlatform("darwin");
-    mockExecFileSync.mockImplementationOnce(() =>
-      keychainBlob("oauth-from-keychain", Date.now() + 60 * 60 * 1000),
-    );
-    expect(getClient()).toBeDefined();
-    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
-    const callArgs = mockExecFileSync.mock.calls[0];
-    expect(callArgs[0]).toBe("/usr/bin/security");
-    expect(callArgs[1]).toEqual(
-      expect.arrayContaining(["find-generic-password", "-s", "Claude Code-credentials", "-w"]),
-    );
-  });
-
-  test("(ii) darwin + Keychain execFileSync throws → falls through to API key", () => {
-    setPlatform("darwin");
-    mockExecFileSync.mockImplementationOnce(() => {
-      throw new Error("security: SecKeychainSearchCopyNext: not found");
-    });
-    process.env.ANTHROPIC_API_KEY = "sk-test-stub";
-    expect(getClient()).toBeDefined();
-    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
-  });
-
-  test("(iii) non-darwin + missing file → Keychain shell-out is never called", () => {
-    setPlatform("linux");
-    process.env.ANTHROPIC_API_KEY = "sk-test-stub";
-    expect(getClient()).toBeDefined();
-    expect(mockExecFileSync).not.toHaveBeenCalled();
-  });
-
-  test("(iv) darwin + Keychain returns malformed JSON → null sentinel, no crash", () => {
-    setPlatform("darwin");
-    mockExecFileSync.mockImplementationOnce(() => "this-is-not-json");
-    process.env.ANTHROPIC_API_KEY = "sk-test-stub";
-    expect(getClient()).toBeDefined();
-    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
   });
 });
