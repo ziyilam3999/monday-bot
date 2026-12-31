@@ -562,6 +562,19 @@ describe("stripHtml entity coverage and ordering", () => {
     // &amp; → &, &#38; → & (also ampersand)
     expect(body).toBe("A & B & C");
   });
+
+  it("keeps a partly marked word whole and parts blocks, breaks and images", async () => {
+    const body = await fetchOne(
+      '<p>Un<strong>do</strong> <em>re</em><u>do</u> do<a\nhref="#">wn</a>load<span/>ed ' +
+        "a<b>b</b><i>c</i><s>d</s><del>e</del><ins>f</ins><sub>g</sub><sup>h</sup><small>i</small><big>j</big><code>k</code> " +
+        'pre<ac:inline-comment-marker ac:ref="1">view</ac:inline-comment-marker> ' +
+        'Set<ac:link><ri:page ri:content-title="T" /><ac:link-body>up</ac:link-body></ac:link> ' +
+        'log<ac:link><ri:attachment ri:filename="a"><ri:page ri:content-title="T" /></ri:attachment><ac:link-body>in</ac:link-body></ac:link></p>' +
+        '<p>cell</p><p>row</p><table><tr><td>x</td><td>y</td></tr></table><ul><li>one</li><li>two<br/>three</li></ul>see<ac:link><ri:page ri:content-title="T" /></ac:link>four ' +
+        'five<ac:image><ri:attachment ri:filename="a.png" /></ac:image>six<img src="a.png"/>seven<![CDATA[<b>eight',
+    );
+    expect(body).toBe("Undo redo downloaded abcdefghijk preview Setup login cell row x y one two three see four five six seven eight");
+  });
 });
 
 describe("buildConfluenceFetcher v2 space and page list", () => {

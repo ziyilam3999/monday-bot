@@ -173,13 +173,17 @@ function toConfluencePage(raw: unknown, spaceKey: string): ConfluencePage | null
   return page;
 }
 
+// A tag of an inline mark or link: it goes with nothing in its place, so a partly marked word stays one.
+const INLINE_TAG =
+  /^<\/?(?:a|b|i|u|s|em|strong|del|ins|sub|sup|small|big|span|code|ac:link|ac:link-body|ac:inline-comment-marker)(?=[\s/>])/;
+
 function stripHtml(html: string): string {
   // Quick-and-correct-enough HTML→text for retrieval. Production-grade DOM
   // parsing isn't worth the dep here; the embedder is robust to leftover noise.
   //
   // Ordering is correctness-load-bearing and must stay:
   //   1. drop <style>/<script> blocks (their text content is noise),
-  //   2. strip remaining tags,
+  //   2. strip remaining tags (an inline tag adds no space, another adds one),
   //   3. THEN decode entities.
   // If entity-decode ran before tag-strip, an encoded `&lt;script&gt;` payload
   // inside text would materialize as a real `<script>` substring and survive
@@ -188,7 +192,9 @@ function stripHtml(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
+    // The target of a link with a body shows no text of its own.
+    .replace(/(?:<\/?ri:[^>]*>)+(?=<ac:link-body>)/g, "")
+    .replace(/<[^>]+>/g, (tag) => (INLINE_TAG.test(tag) ? "" : " "))
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
