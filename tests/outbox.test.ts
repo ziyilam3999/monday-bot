@@ -83,7 +83,7 @@ describe("outbox", () => {
     expect(again.alerts).toEqual([UNSURE, REFUSED, REFUSED]);
   });
 
-  it("puts a file back when Slack does not take it, goes on, and tells each reason once until a post goes through", async () => {
+  it("puts a file back when Slack does not take it, goes on only after a no, and tells each reason once until a post goes through", async () => {
     const errors = [{ code: "slack_webapi_rate_limited_error" }, ...["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"].map(broken), no("not_in_channel")];
     const { box, posts, alerts } = await setup((n) => (n === 7 ? { ts: "1" } : Promise.reject(errors[(n - 1) % 5])));
     for (const id of ["a", "b"]) put(id);

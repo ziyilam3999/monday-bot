@@ -82,7 +82,7 @@ export class Outbox {
     void this.tick();
   }
 
-  /** Waits for the post under way. */
+  /** Takes no further file and waits for the post under way. */
   async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.timer);
@@ -106,7 +106,7 @@ export class Outbox {
     }
   }
 
-  /** True when Slack takes no other file now either: it asks to wait or was not reached. */
+  /** True when this look must end: Slack asks to wait or was not reached. */
   private async take(name: string): Promise<boolean | void> {
     const id = name.endsWith(".json") ? name.slice(0, -5) : "";
     let msg: ReturnType<typeof parseMessage>;
@@ -190,7 +190,7 @@ export function buildOutbox(opts: {
     console.log("outbox: off, OUTBOX_DIR must be a full path and OUTBOX_CHANNEL a channel id");
     return undefined;
   }
-  // An alert that throws would end the look, or the start of the bot.
+  // An alert that throws would end the bot, in a look or at the start.
   const alert = (text: string) => {
     try {
       opts.alert(text);

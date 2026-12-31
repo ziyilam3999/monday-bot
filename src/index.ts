@@ -52,7 +52,7 @@ export interface RunMondayHandle {
   knowledge: KnowledgeService;
   /** Knowledge-source sync handle (Confluence + Jira). Exposed for tests. */
   sources: KnowledgeSourcesHandle;
-  /** Idempotent shutdown — stops the Slack adapter and sync timers. */
+  /** Idempotent shutdown — stops the outbox (waits for its post), both chat adapters and the sync timers. */
   shutdown: () => Promise<void>;
   /** Admin surface wired onto the Slack slash commands. Exposed for tests (#1346). */
   adminService: AdminService;
@@ -245,7 +245,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     issueLookup: buildIssueLookupFromEnv(process.env),
   });
 
-  // Declared here for the load alert's Slack send.
+  // Declared here for the Slack send of the alerts.
   let adapter: SlackAdapter;
 
   const alert = buildAlert({
@@ -341,7 +341,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     console.log(`Telegram listening (allowed chats: ${env.telegramAllowedChatIds.length}).`);
   }
 
-  // After the last start that can end the process: a post would be cut by it.
+  // After the last start that can fail and end the process: that end could cut a post.
   outbox?.start();
 
   // Signal listener references — captured so shutdown() can remove them,
