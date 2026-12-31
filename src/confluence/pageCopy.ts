@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
+import { stamp } from "../knowledge/health";
 import { ConfluencePage, ConfluenceSync, ConfluenceSyncOptions, ConfluenceSyncResult } from "./sync";
 
 const VERSION = 1;
+/** An older copy is not used: its pages may be long changed or withdrawn. */
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const defaultPagesDir = (): string =>
   path.join(os.homedir(), "Library", "Application Support", "monday-bot", "pages");
@@ -52,6 +55,13 @@ export class PageCopy {
   private begun = 0;
   /** Start order of the newest good load, per space. */
   private readonly savedOrder = new Map<string, number>();
+  /** Ids of the pages that Confluence gave last, per space. */
+  private readonly fetched = new Map<string, Set<string>>();
+  /** Spaces whose copy was asked for, and the end of the last put-back. */
+  private readonly asked = new Set<string>();
+  private restoring = Promise.resolve();
+  /** Saved copies in use, per space. */
+  private readonly inUse = new Map<string, Saved>();
 
   constructor(
     private readonly opts: ConfluenceSyncOptions & {
@@ -68,18 +78,63 @@ export class PageCopy {
     const readAt = (this.opts.now ?? Date.now)();
     let pages: ConfluencePage[] = [];
     let whole = true;
-    const fetchPages = async () => (pages = await this.opts.fetcher.fetchPages(space, () => (whole = false)));
-    const res = await new ConfluenceSync({ ...this.opts, fetcher: { fetchPages } }).syncSpace(space);
+    const res = await this.index(space, async () => {
+      pages = await this.opts.fetcher.fetchPages(space, () => (whole = false));
+      if (pages.length > 0) this.fetched.set(space, new Set(pages.map((p) => p.id)));
+      // The newer pages go in after the saved ones.
+      await this.restoring;
+      return pages;
+    });
     if (!whole) this.opts.log(`confluence:${space} page list cut short, pages not saved`);
     if (!whole || res.pagesIndexed === 0 || order < (this.savedOrder.get(space) ?? 0)) return res;
     this.savedOrder.set(space, order);
     const kept = pages.map(({ id, title = "", body }) => ({ id, title, body }));
     this.save({ version: VERSION, site: this.opts.site, spaceKey: space, readAt, pages: kept });
+    const old = this.inUse.get(space)?.pages ?? [];
+    this.inUse.delete(space);
+    // An empty body takes a page out of the index.
+    for (const { id } of old) if (!this.isGiven(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
     return res;
   }
 
+  /** Puts the saved pages of a space in the index, once, one space after the other, unless Confluence gave some already. */
+  restore(space: string): Promise<void> {
+    if (!this.asked.has(space)) this.restoring = this.restoring.then(() => this.putBack(space));
+    this.asked.add(space);
+    return this.restoring;
+  }
+
+  private async putBack(space: string): Promise<void> {
+    if (this.fetched.has(space)) return;
+    const saved = this.read(space);
+    if (!saved) return;
+    this.inUse.set(space, saved);
+    const { pagesIndexed } = await this.index(space, async () => saved.pages.filter((p) => !this.isGiven(p.id)));
+    this.opts.log(`confluence:${space} uses ${pagesIndexed} saved pages from ${stamp(saved.readAt)}`);
+  }
+
+  /** One sentence for an answer while a saved copy is in use, with the time of the oldest. */
+  notice(): string | undefined {
+    if (this.inUse.size === 0) return undefined;
+    const oldest = Math.min(...[...this.inUse.values()].map((s) => s.readAt));
+    return `I use saved Confluence pages from ${stamp(oldest)}.`;
+  }
+
+  /** A page can have moved to another space. */
+  private isGiven(id: string): boolean {
+    return [...this.fetched.values()].some((ids) => ids.has(id));
+  }
+
+  private index(space: string, fetchPages: () => Promise<ConfluencePage[]>): Promise<ConfluenceSyncResult> {
+    return new ConfluenceSync({ ...this.opts, fetcher: { fetchPages } }).syncSpace(space);
+  }
+
+  private file(space: string): string {
+    return path.join(this.opts.dir, `${encodeURIComponent(space)}.json`);
+  }
+
   private save(saved: Saved): void {
-    const file = path.join(this.opts.dir, `${encodeURIComponent(saved.spaceKey)}.json`);
+    const file = this.file(saved.spaceKey);
     const temp = `${file}.tmp`;
     try {
       // A left-over temp file could have another mode.
@@ -89,5 +144,33 @@ export class PageCopy {
     } catch (err) {
       this.opts.log(`confluence:${saved.spaceKey} pages not saved (${code(err)})`);
     }
+  }
+
+  private read(space: string): Saved | undefined {
+    const ignore = (why: string): undefined => this.opts.log(`confluence:${space} saved pages ignored (${why})`) as undefined;
+    let saved: Saved;
+    try {
+      const stat = fs.lstatSync(this.file(space));
+      if (!stat.isFile()) return ignore("not a plain file");
+      if (stat.mode & 0o077) return ignore("open to other users");
+      saved = JSON.parse(fs.readFileSync(this.file(space), "utf8"));
+    } catch (err) {
+      // The message of a parse error quotes page text.
+      if ((err as Error).name === "SyntaxError") return ignore("not JSON");
+      return code(err) === "ENOENT" ? undefined : ignore(code(err));
+    }
+    if (saved?.version !== VERSION) return ignore("another version");
+    if (saved.site !== this.opts.site) return ignore("another site");
+    if (saved.spaceKey !== space) return ignore("another space");
+    const isText = (v: unknown): boolean => typeof v === "string";
+    const whole =
+      Number.isFinite(saved.readAt) &&
+      Array.isArray(saved.pages) &&
+      saved.pages.length > 0 &&
+      saved.pages.every((p) => isText(p?.id) && isText(p.title) && isText(p.body));
+    const age = (this.opts.now ?? Date.now)() - saved.readAt;
+    if (!whole || age < 0) return ignore("broken");
+    if (age > MAX_AGE_MS) return ignore("older than 30 days");
+    return saved;
   }
 }

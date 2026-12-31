@@ -1,7 +1,7 @@
 /** Load health per source, kept in memory (a restart starts clean). */
 export type SourceName = "Confluence" | "Jira";
 
-const stamp = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+export const stamp = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 export class SourceHealth {
   private begun = 0;
