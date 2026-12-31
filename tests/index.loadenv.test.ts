@@ -4,7 +4,7 @@
  * The bot's `npm start` is `node dist/index.js`; nothing used to load `.env`,
  * so `validateEnv()` threw "Missing required environment variables" even when
  * `.env` was correctly filled. The fix calls `process.loadEnvFile()` (native,
- * dependency-free, guarded by try/catch) as the first statement inside the
+ * dependency-free, guarded by try/catch) inside the
  * `if (require.main === module)` CLI-entry block.
  *
  * These are child-process spawn tests: we run the BUILT `dist/index.js` in a
@@ -16,11 +16,11 @@
  * (G2) Case (a) scrubs SLACK_* by `delete`, not spread-undefined, so a leaked
  *      literal "undefined" string can't false-green the test — the temp `.env`
  *      is the only token source.
- * (G3) Assertions read STDOUT only; a non-fatal pdfjs DOMMatrix warning prints
- *      on stderr at startup and is ignored.
+ * (G3) Cases (a) and (b) read STDOUT only; a non-fatal pdfjs DOMMatrix warning
+ *      prints on stderr at startup and is ignored. Case (c) also reads stderr.
  */
 
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,5 +121,35 @@ describe("#1165 — CLI entry loads .env via process.loadEnvFile()", () => {
     // fell back to the shell-passed tokens → ready-log + clean exit.
     expect(result).toContain(READY_LOG);
     expect(result.match(/^llm-auth: .*$/gm)).toEqual(["llm-auth: none"]);
+  });
+
+  it("(c) an unhandled rejection is logged without the rest of the object", () => {
+    const dir = mkTempDir("crash");
+    writeFileSync(join(dir, "config.yaml"), "indexPath: ./tmp/index\n", "utf8");
+    writeFileSync(
+      join(dir, "reject.js"),
+      `const err = Object.assign(new Error("made-up failure"), {
+         code: "made_up_code",
+         original: { config: { headers: { Authorization: "Bearer planted-made-up-key" } } },
+       });
+       process.nextTick(() => Promise.reject(err));`,
+      "utf8",
+    );
+
+    const result = spawnSync(process.execPath, ["-r", "./reject.js", DIST_ENTRY], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        SLACK_BOT_TOKEN: "xoxb-stub-1165",
+        SLACK_APP_TOKEN: "xapp-stub-1165",
+        MONDAY_TEST_MODE: "1",
+      },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/^Monday: crashed: made-up failure code=made_up_code\n\s+at /m);
+    expect(result.stdout + result.stderr).not.toContain("planted-made-up-key");
   });
 });

@@ -1,5 +1,6 @@
 import { App, LogLevel } from "@slack/bolt";
 import { handleQuery } from "./queryHandler";
+import { errorText } from "../errorText";
 import { formatAskDefectsBlocks } from "./formatter";
 import { AskAugmentResult, parseAskDefectsMax } from "../jira/askAreaAugment";
 import {
@@ -119,6 +120,14 @@ export class SlackAdapter {
       appToken: this.appToken,
       socketMode: true,
       logLevel: opts.logLevel ?? LogLevel.INFO,
+      // A Web API request error then has its message and code, without the request.
+      clientOptions: { attachOriginalToWebAPIRequestError: false },
+    });
+
+    // In place of the library's default error handler, which logs the whole object.
+    this.app.error?.(async (err) => {
+      console.error("SlackAdapter event failed:", errorText(err));
+      throw err;
     });
 
     this.registerHandlers();
@@ -144,7 +153,7 @@ export class SlackAdapter {
             text: "Hi — ask me a question and I'll search the indexed docs for an answer.",
           });
         } catch (err) {
-          logger.error?.("SlackAdapter app_mention empty-question reply failed:", err);
+          logger.error?.("SlackAdapter app_mention empty-question reply failed:", errorText(err));
         }
         return;
       }
@@ -189,7 +198,7 @@ export class SlackAdapter {
         }
       } catch (err) {
         // Should only fire if the Slack client itself fails.
-        logger.error?.("SlackAdapter app_mention post failed:", err);
+        logger.error?.("SlackAdapter app_mention post failed:", errorText(err));
         try {
           await client?.chat?.postMessage?.({
             channel,
@@ -197,7 +206,7 @@ export class SlackAdapter {
             text: DEFAULT_FALLBACK_TEXT,
           });
         } catch (err2) {
-          logger.error?.("SlackAdapter app_mention fallback post failed:", err2);
+          logger.error?.("SlackAdapter app_mention fallback post failed:", errorText(err2));
         }
       }
     });
@@ -211,7 +220,7 @@ export class SlackAdapter {
       try {
         await ack?.();
       } catch (err) {
-        logger.error?.("SlackAdapter /ask ack failed:", err);
+        logger.error?.("SlackAdapter /ask ack failed:", errorText(err));
       }
       const question = typeof command.text === "string" ? command.text.trim() : "";
       if (!question) {
@@ -242,7 +251,7 @@ export class SlackAdapter {
         });
       } catch (err) {
         // Should only fire if the Slack respond() call itself fails.
-        logger.error?.("SlackAdapter /ask respond failed:", err);
+        logger.error?.("SlackAdapter /ask respond failed:", errorText(err));
         await respond?.({
           response_type: "ephemeral",
           text: DEFAULT_FALLBACK_TEXT,
@@ -279,7 +288,7 @@ export class SlackAdapter {
       try {
         await ack?.();
       } catch (err) {
-        logger.error?.(`SlackAdapter ${name} ack failed:`, err);
+        logger.error?.(`SlackAdapter ${name} ack failed:`, errorText(err));
       }
       const text = typeof command.text === "string" ? command.text.trim() : "";
       try {
@@ -289,7 +298,7 @@ export class SlackAdapter {
           text: reply,
         });
       } catch (err) {
-        logger.error?.(`SlackAdapter ${name} handler failed:`, err);
+        logger.error?.(`SlackAdapter ${name} handler failed:`, errorText(err));
         await respond?.({
           response_type: "ephemeral",
           text: DEFAULT_FALLBACK_TEXT,
