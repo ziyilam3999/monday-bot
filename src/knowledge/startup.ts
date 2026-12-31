@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { KnowledgeService, IssueLookupOptions } from "./service";
 import { SourceHealth } from "./health";
 import { AppConfig } from "../config/config";
@@ -6,6 +7,7 @@ import {
   ConfluenceFetcher,
   buildConfluenceFetcher,
 } from "../confluence/sync";
+import { PageCopy, defaultPagesDir, preparePagesDir } from "../confluence/pageCopy";
 import { JiraSync, JiraFetcher, buildJiraFetcher, buildIssueFetcher } from "../jira/sync";
 
 /** Default periodic re-sync cadence: every 6 hours. */
@@ -39,7 +41,7 @@ export interface KnowledgeSourcesDeps {
   logger?: KnowledgeSourcesLogger;
   /** Told when a source goes down or is back; defaults to a log line. */
   alert?: (text: string) => void;
-  /** Clock for the "since" time (tests). */
+  /** Clock for the "since" time and the start time of a saved load (tests). */
   now?: () => number;
 }
 
@@ -159,6 +161,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
   // stay `undefined`/empty unless the corresponding source is actually wired
   // (creds present AND a non-empty space/project list).
   let confluenceSync: ConfluenceSync | undefined;
+  let pageCopy: PageCopy | undefined;
   const confluenceSpaces: string[] = [];
   let jiraSync: JiraSync | undefined;
   const jiraProjects: string[] = [];
@@ -170,7 +173,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
   // A space typed by hand that is not configured does not mark the source.
   const loadSpace = (sync: ConfluenceSync, space: string) =>
     confluenceSpaces.includes(space)
-      ? health.track("Confluence", space, sync.syncSpace(space), (r) => r.pagesIndexed)
+      ? health.track("Confluence", space, (pageCopy ?? sync).syncSpace(space), (r) => r.pagesIndexed)
       : sync.syncSpace(space);
   const loadProject = (sync: JiraSync, project: string) =>
     health.track("Jira", project, sync.syncProject(project), (r) => r.issuesIndexed);
@@ -200,6 +203,14 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       const sync = new ConfluenceSync({ knowledge: deps.knowledge, fetcher, logger });
       confluenceSync = sync;
       confluenceSpaces.push(...spaces);
+      // One text for the check and the write, so a link before ".." cannot split them. Pages of an injected fetcher do not go to the default folder.
+      const setting = env.MONDAY_PAGES_DIR?.trim();
+      const dir = setting ? path.normalize(setting) : deps.confluenceFetcher ? undefined : defaultPagesDir();
+      const refused = dir && preparePagesDir(dir);
+      if (refused) log(`Confluence pages are not kept on disk: ${refused}`);
+      else if (dir) {
+        pageCopy = new PageCopy({ knowledge: deps.knowledge, fetcher, logger, dir, site: siteRoot, log, now: deps.now });
+      }
       for (const space of spaces) {
         initialSyncs.push(
           trackInitialSync(loadSpace(sync, space))

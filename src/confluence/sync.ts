@@ -22,7 +22,8 @@ export interface ConfluencePage extends ConfluencePageInput {
  * `ConfluencePage`s.
  */
 export interface ConfluenceFetcher {
-  fetchPages(spaceKey: string): Promise<ConfluencePage[]>;
+  /** `onCutShort` is called at the page cap, on an empty page with a next link and on a reply without a list. */
+  fetchPages(spaceKey: string, onCutShort?: () => void): Promise<ConfluencePage[]>;
 }
 
 export interface ConfluenceSyncOptions {
@@ -97,7 +98,7 @@ export function buildConfluenceFetcher(
     return (await res.json()) as { results?: unknown; _links?: { next?: unknown } };
   }
   return {
-    async fetchPages(spaceKey: string): Promise<ConfluencePage[]> {
+    async fetchPages(spaceKey: string, onCutShort?: () => void): Promise<ConfluencePage[]> {
       // An empty `keys=` filter would not name one space.
       if (!spaceKey) throw new TypeError("buildConfluenceFetcher: spaceKey must be non-empty");
       const spaces = await getJson(
@@ -121,6 +122,7 @@ export function buildConfluenceFetcher(
       while (url) {
         const data: { results?: unknown; _links?: { next?: unknown } } = await getJson(url, spaceKey);
         const results = Array.isArray(data.results) ? data.results : [];
+        if (!Array.isArray(data.results)) onCutShort?.();
         for (const raw of results) {
           const page = toConfluencePage(raw, spaceKey);
           if (page) out.push(page);
@@ -132,8 +134,10 @@ export function buildConfluenceFetcher(
         if (!next) break;
         // Loop guards (server misbehaving): bail after a sane page cap, and on a
         // 0-result page that still hands back a cursor (would otherwise spin).
-        if (pages >= MAX_PAGES) break;
-        if (results.length === 0) break;
+        if (pages >= MAX_PAGES || results.length === 0) {
+          onCutShort?.();
+          break;
+        }
         // `_links.next` may come with or without the `/wiki` context prefix;
         // add it when missing so the next GET does not 404. Reuse the
         // trailing-slash-trimmed base so a trailing slash on `baseUrl` does not
