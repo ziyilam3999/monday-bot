@@ -570,10 +570,12 @@ describe("stripHtml entity coverage and ordering", () => {
         'pre<ac:inline-comment-marker ac:ref="1">view</ac:inline-comment-marker> ' +
         'Set<ac:link><ri:page ri:content-title="T" /><ac:link-body>up</ac:link-body></ac:link> ' +
         'log<ac:link><ri:attachment ri:filename="a"><ri:page ri:content-title="T" /></ri:attachment><ac:link-body>in</ac:link-body></ac:link></p>' +
+        '<p>tick<ac:emoticon ac:name="tick" /><ac:link><ri:page ri:content-title="T" /><ac:link-body>box</ac:link-body></ac:link></p>' +
+        "<h1>head</h1><h1>line</h1><div>left</div><div>right</div><table><tr><th>p</th><th>q</th></tr></table>" +
         '<p>cell</p><p>row</p><table><tr><td>x</td><td>y</td></tr></table><ul><li>one</li><li>two<br/>three</li></ul>see<ac:link><ri:page ri:content-title="T" /></ac:link>four ' +
         'five<ac:image><ri:attachment ri:filename="a.png" /></ac:image>six<img src="a.png"/>seven<![CDATA[<b>eight',
     );
-    expect(body).toBe("Undo redo downloaded abcdefghijk preview Setup login cell row x y one two three see four five six seven eight");
+    expect(body).toBe("Undo redo downloaded abcdefghijk preview Setup login tick box head line left right p q cell row x y one two three see four five six seven eight");
   });
 });
 
