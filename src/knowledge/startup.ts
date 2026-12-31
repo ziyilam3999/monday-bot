@@ -314,7 +314,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
         let pages = 0;
         for (const space of confluenceSpaces) {
           const res = await loadSpace(sync, space);
-          pages +=res.pagesIndexed;
+          pages += res.pagesIndexed;
         }
         parts.push(`confluence ${pages} pages`);
       }
@@ -323,7 +323,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
         let issues = 0;
         for (const project of jiraProjects) {
           const res = await loadProject(sync, project);
-          issues +=res.issuesIndexed;
+          issues += res.issuesIndexed;
         }
         parts.push(`jira ${issues} issues`);
       }

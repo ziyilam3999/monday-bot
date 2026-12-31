@@ -23,7 +23,7 @@ export class SourceHealth {
         return res;
       },
       (err) => {
-        // Only the status number leaves the error: its text can name a space or a query.
+        // The alert gets only the status number: the error text can name a space or a query.
         const status = /returned (\d{3})\b/.exec(String(err?.message))?.[1];
         this.note(source, name, order, 0, status && `status ${status}`);
         throw err;

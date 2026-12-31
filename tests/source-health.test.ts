@@ -1,5 +1,5 @@
 import { KnowledgeService } from "../src/knowledge/service";
-import { startKnowledgeSources } from "../src/knowledge/startup";
+import { KnowledgeSourcesDeps, startKnowledgeSources } from "../src/knowledge/startup";
 
 const AT = Date.UTC(2030, 0, 2, 3, 4);
 const SINCE = "2030-01-02 03:04 UTC";
@@ -10,7 +10,7 @@ const GONE = () => new Error("Confluence REST API returned 410 Gone for spaceKey
 /** Each load takes the current value: a count, or an error to throw, or a promise of one. */
 type State = Record<string, number | Error | Promise<number | Error>>;
 
-async function setup(state: State, env: Record<string, string> = {}) {
+async function setup(state: State, env: Record<string, string> = {}, over: Partial<KnowledgeSourcesDeps> = {}) {
   const alerts: string[] = [];
   const clock = { at: AT };
   const ticks: Array<() => void> = [];
@@ -47,6 +47,7 @@ async function setup(state: State, env: Record<string, string> = {}) {
     logger: { info: () => undefined, error: () => undefined },
     alert: (text) => alerts.push(text),
     now: () => clock.at,
+    ...over,
   });
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
@@ -110,6 +111,13 @@ describe("source load health", () => {
     expect(h.alerts[2]).toBe("Jira is loaded again, 4 issues.");
     await h.tick({ PROJ: new Error("returned the wrong shape") });
     expect(h.alerts[3]).toBe(`Jira load fault since ${SINCE}.`);
+  });
+
+  it("logs the message when no alert is given", async () => {
+    const lines: string[] = [];
+    const logger = { info: (line: string) => lines.push(line), error: () => undefined };
+    await setup({ DEMO: 0 }, {}, { alert: undefined, logger });
+    expect(lines).toContain(EMPTY);
   });
 
   it("0 pages is a fault, on the first load too", async () => {
