@@ -190,7 +190,6 @@ describe("saved Confluence pages", () => {
     expect(h.alerts).toHaveLength(1);
     expect(savedIds()).toEqual(["1", "2"]);
     expect(h.logs.join()).not.toMatch(/Title|secret|fixture\.example/);
-
     // Page 1 is gone in Confluence: gone from the index and from the copy.
     await h.tick(["2", "3"]);
     expect(await h.answer()).toBe("confluence:2,confluence:3");
@@ -210,17 +209,14 @@ describe("saved Confluence pages", () => {
   it("pages that Confluence gave are not mixed with saved ones", async () => {
     await start({ DEMO: ["1", "2"] });
     let end: (load: Load) => void = () => undefined;
-    const slow = () => new Promise<Load>((resolve) => (end = resolve));
-
     // A load by hand is good before the first load fails.
-    const state: State = { DEMO: slow() };
+    const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)) };
     const h = await start(state, {}, { wait: false });
     state.DEMO = ["2"];
     await h.sources.syncConfluence();
     end(GONE);
     await h.sources.ready;
     expect(await h.answer()).toBe("confluence:2");
-
     // A load by hand is good while the saved pages go in.
     await start({ DEMO: ["1", "2"] });
     const late: State = { DEMO: GONE };
@@ -235,8 +231,7 @@ describe("saved Confluence pages", () => {
       await index(page);
       steps.push(`out ${page.id}`);
     };
-    await both.sources.ready;
-    await hand;
+    await both.sources.ready.then(() => hand);
     expect(steps.join()).toBe("in 1,out 1,in 2,out 2,in 2,out 2,in 3,out 3,in 1,out 1");
     expect(await both.answer()).toBe("confluence:2,confluence:3");
   });
@@ -244,12 +239,18 @@ describe("saved Confluence pages", () => {
   it("a page that moved to another space stays as Confluence gave it", async () => {
     const env = { CONFLUENCE_SPACES: "DEMO,OTHER" };
     await start({ DEMO: ["1", "2"], OTHER: ["3"] }, env);
-    // Space DEMO is down, its page 1 is in OTHER now.
     const h = await start({ DEMO: GONE, OTHER: ["1", "3"] }, env);
     expect(h.logs).toContain("confluence:DEMO uses 1 saved pages from 2030-01-02 03:04 UTC");
     expect(await h.answer()).toContain("confluence:1,confluence:2,confluence:3");
-    await h.tick(["4"]);
-    expect(await h.answer()).toBe("confluence:1,confluence:3,confluence:4");
+    await h.tick(["4", "6"]);
+    expect(await h.answer()).toBe("confluence:1,confluence:3,confluence:4,confluence:6");
+    expect(await (await start({ DEMO: GONE, OTHER: ["4", "6"] }, env)).answer()).not.toContain("saved");
+    const state: State = { DEMO: GONE, OTHER: ["4"] };
+    const next = await start(state, env);
+    state.OTHER = ["3"];
+    await next.sources.syncConfluence("OTHER");
+    await next.tick(["5"]);
+    expect(await next.answer()).toBe("confluence:3,confluence:5");
   });
 
   it("a first load that hangs holds the copy back for 60 seconds", async () => {
@@ -257,8 +258,7 @@ describe("saved Confluence pages", () => {
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
     try {
       let end: (load: Load) => void = () => undefined;
-      const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)) };
-      const h = await start(state, {}, { wait: false });
+      const h = await start({ DEMO: new Promise<Load>((resolve) => (end = resolve)) }, {}, { wait: false });
       jest.advanceTimersByTime(59_999);
       await h.settle();
       expect(await h.answer()).not.toContain("confluence:1");
@@ -269,10 +269,8 @@ describe("saved Confluence pages", () => {
       await h.sources.ready;
       expect(h.alerts).toHaveLength(1);
       expect(h.logs.filter((l) => l.includes("uses 2 saved pages"))).toHaveLength(1);
-
-      // Nothing is left to wait for after a stop.
-      const stopped = await start({ DEMO: new Promise<Load>(() => undefined) }, {}, { wait: false });
-      stopped.sources.stop();
+      // No timer is left after a stop.
+      (await start({ DEMO: new Promise<Load>(() => undefined) }, {}, { wait: false })).sources.stop();
       expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
@@ -281,7 +279,7 @@ describe("saved Confluence pages", () => {
 
   it("a cut-short list leaves the saved pages in use", async () => {
     await start({ DEMO: ["1", "2"] });
-    const h = await start({ DEMO: GONE });
+    const h = await start({ DEMO: GONE }, {}, { from: AT - 1000 });
     h.cutShort.on = true;
     await h.tick(["2"]);
     expect(await h.answer()).toBe(`${FROM}\n\nconfluence:1,confluence:2`);
@@ -290,8 +288,7 @@ describe("saved Confluence pages", () => {
 
   const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
   const text = JSON.stringify(good);
-  // The first load moves the clock by a second.
-  const NOW = AT + 1000;
+  const NOW = AT + 1000; // the clock after a first load
   it.each<[string, string, string]>([
     ["cut off", text.slice(0, -9), "not JSON"],
     ["empty", "", "not JSON"],
@@ -323,10 +320,13 @@ describe("saved Confluence pages", () => {
     fs.mkdirSync(dir, { mode: 0o700 });
     expect((await start({ DEMO: GONE })).logs.join()).not.toContain("saved pages");
     fs.writeFileSync(file(), `${JSON.stringify({ ...good, pages: [page(""), page("1")] })}\r\n`, { mode: 0o600 });
-    expect(await (await start({ DEMO: GONE }, {}, { from: AT + 30 * DAY - 1000 })).answer()).toContain(`${FROM}\n\nconfluence:1`);
+    const h = await start({ DEMO: GONE }, {}, { from: AT + 30 * DAY - 1000 });
+    expect(await h.answer()).toContain(`${FROM}\n\nconfluence:1`);
+    await h.tick(["2"]);
+    expect(await h.answer()).toBe("confluence:2");
   });
 
-  it("ignores a link, a folder, a file open to others and one it may not read, and leaves them", async () => {
+  it("ignores a link, a folder, a file open to others and one it may not read", async () => {
     await start({ DEMO: ["1"] });
     const ignored = async (why: string) =>
       expect((await start({ DEMO: GONE })).logs.filter((l) => l.includes("saved pages"))).toEqual([`confluence:DEMO saved pages ignored (${why})`]);
@@ -343,10 +343,12 @@ describe("saved Confluence pages", () => {
     await ignored("not a plain file");
   });
 
-  it("two copies that hold one page put it in the index once", async () => {
+  it("a page in two copies is in the index once, and stays while one of the copies is in use", async () => {
     const env = { CONFLUENCE_SPACES: "DEMO,OTHER" };
     await start({ DEMO: ["1"], OTHER: ["1"] }, env);
     const h = await start({ DEMO: GONE, OTHER: GONE }, env);
     expect(h.knowledge.getChunkCountForSource("confluence:1")).toBe(1);
+    await h.tick(["2"]);
+    expect(await h.answer()).toContain(`${FROM}\n\nconfluence:1,confluence:2`);
   });
 });

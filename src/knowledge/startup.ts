@@ -13,10 +13,10 @@ import { JiraSync, JiraFetcher, buildJiraFetcher, buildIssueFetcher } from "../j
 /** Default periodic re-sync cadence: every 6 hours. */
 export const DEFAULT_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-/** A first load that takes longer than this no longer holds back the saved pages. */
+/** When reading the pages of a first load takes longer than this, the saved pages go in. */
 const FIRST_LOAD_WAIT_MS = 60_000;
 
-/** A scheduled timer handle. `clear()` cancels the periodic callback. */
+/** A scheduled timer handle. `clear()` cancels the callback. */
 export interface ScheduledTimer {
   clear: () => void;
 }

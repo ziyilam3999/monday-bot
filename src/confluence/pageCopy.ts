@@ -57,7 +57,7 @@ export class PageCopy {
   private readonly savedOrder = new Map<string, number>();
   /** Ids of the pages that Confluence gave last, per space. */
   private readonly fetched = new Map<string, Set<string>>();
-  /** Spaces whose copy was asked for, and the end of the last put-back. */
+  /** Spaces whose copy was asked for; `restoring` ends with the last put-back. */
   private readonly asked = new Set<string>();
   private restoring = Promise.resolve();
   /** Saved copies in use, per space. */
@@ -92,8 +92,9 @@ export class PageCopy {
     this.save({ version: VERSION, site: this.opts.site, spaceKey: space, readAt, pages: kept });
     const old = this.inUse.get(space)?.pages ?? [];
     this.inUse.delete(space);
-    // An empty body takes a page out of the index.
-    for (const { id } of old) if (!this.isGiven(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
+    const held = new Set([...this.inUse.values()].flatMap((s) => s.pages.map((p) => p.id)));
+    // An empty body takes a page out of the index. One that Confluence gave, or that another copy in use holds, stays.
+    for (const { id } of old) if (id && !this.isGiven(id) && !held.has(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
     return res;
   }
 
@@ -110,6 +111,7 @@ export class PageCopy {
     if (!saved) return;
     this.inUse.set(space, saved);
     const { pagesIndexed } = await this.index(space, async () => saved.pages.filter((p) => !this.isGiven(p.id)));
+    if (pagesIndexed === 0) this.inUse.delete(space);
     this.opts.log(`confluence:${space} uses ${pagesIndexed} saved pages from ${stamp(saved.readAt)}`);
   }
 
@@ -120,7 +122,7 @@ export class PageCopy {
     return `I use saved Confluence pages from ${stamp(oldest)}.`;
   }
 
-  /** A page can have moved to another space. */
+  /** True when Confluence gave the page, in any configured space: it can have moved. */
   private isGiven(id: string): boolean {
     return [...this.fetched.values()].some((ids) => ids.has(id));
   }
@@ -155,7 +157,7 @@ export class PageCopy {
       if (stat.mode & 0o077) return ignore("open to other users");
       saved = JSON.parse(fs.readFileSync(this.file(space), "utf8"));
     } catch (err) {
-      // The message of a parse error quotes page text.
+      // The message of a parse error can quote page text.
       if ((err as Error).name === "SyntaxError") return ignore("not JSON");
       return code(err) === "ENOENT" ? undefined : ignore(code(err));
     }
