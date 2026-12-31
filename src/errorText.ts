@@ -1,4 +1,4 @@
-/** An error as log text: the message, code and HTTP status. */
+/** An error as log text: the message, plus the code and status it has. */
 export function errorText(err: unknown): string {
   if (typeof err === "string") return err;
   const e = (err ?? {}) as Record<string, unknown>;
@@ -11,6 +11,7 @@ export function errorText(err: unknown): string {
 
 /** For a crash: the text above and the stack frames. */
 export function crashText(err: unknown): string {
-  const stack = String((err as { stack?: unknown } | null)?.stack ?? "");
+  const raw = (err as { stack?: unknown } | null)?.stack;
+  const stack = typeof raw === "string" ? raw : "";
   return [errorText(err), ...stack.split("\n").filter((line) => /^\s+at /.test(line))].join("\n");
 }

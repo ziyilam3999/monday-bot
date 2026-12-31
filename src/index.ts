@@ -393,7 +393,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
 }
 
 if (require.main === module) {
-  // An uncaught error or rejection is logged the same way, with its stack.
+  // Log an uncaught error or unhandled rejection as message, code, status and stack frames.
   process.on("uncaughtException", (err) => {
     console.error(`Monday: crashed: ${crashText(err)}`);
     process.exit(1);

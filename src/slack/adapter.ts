@@ -120,13 +120,13 @@ export class SlackAdapter {
       appToken: this.appToken,
       socketMode: true,
       logLevel: opts.logLevel ?? LogLevel.INFO,
-      // A request error then has its message and code, without the request.
+      // A Web API request error then has its message and code, without the request.
       clientOptions: { attachOriginalToWebAPIRequestError: false },
     });
 
-    // In place of the library's last handler, which logs the whole object.
+    // In place of the library's default error handler, which logs the whole object.
     this.app.error?.(async (err) => {
-      console.error("SlackAdapter handler failed:", errorText(err));
+      console.error("SlackAdapter event failed:", errorText(err));
       throw err;
     });
 

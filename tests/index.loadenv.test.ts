@@ -4,7 +4,7 @@
  * The bot's `npm start` is `node dist/index.js`; nothing used to load `.env`,
  * so `validateEnv()` threw "Missing required environment variables" even when
  * `.env` was correctly filled. The fix calls `process.loadEnvFile()` (native,
- * dependency-free, guarded by try/catch) as the first statement inside the
+ * dependency-free, guarded by try/catch) inside the
  * `if (require.main === module)` CLI-entry block.
  *
  * These are child-process spawn tests: we run the BUILT `dist/index.js` in a
@@ -16,8 +16,8 @@
  * (G2) Case (a) scrubs SLACK_* by `delete`, not spread-undefined, so a leaked
  *      literal "undefined" string can't false-green the test — the temp `.env`
  *      is the only token source.
- * (G3) Assertions read STDOUT only; a non-fatal pdfjs DOMMatrix warning prints
- *      on stderr at startup and is ignored.
+ * (G3) Cases (a) and (b) read STDOUT only; a non-fatal pdfjs DOMMatrix warning
+ *      prints on stderr at startup and is ignored. Case (c) also reads stderr.
  */
 
 import { execFileSync, execSync, spawnSync } from "node:child_process";

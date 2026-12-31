@@ -1,7 +1,7 @@
-/** A made-up key planted in a client's error stands in no log line. */
+/** A made-up key, used as a token or planted in an error, is in no log line of these cases. */
 import { createServer, AddressInfo } from "node:net";
 import { format, inspect } from "node:util";
-import { errorText } from "../src/errorText";
+import { crashText, errorText } from "../src/errorText";
 import { SlackAdapter, AppFactory } from "../src/slack/adapter";
 import { buildConfluenceFetcher } from "../src/confluence/sync";
 import { startKnowledgeSources } from "../src/knowledge/startup";
@@ -43,6 +43,15 @@ test("errorText keeps the message, code and status", () => {
   expect(errorText({ message: "m", code: 7, status: 401 })).toBe("m code=7 status=401");
   expect(errorText("plain")).toBe("plain");
   expect(errorText(undefined)).toBe("unknown error");
+  expect(errorText(42)).toBe("unknown error");
+  expect(errorText({ message: [KEY], code: [KEY], status: KEY })).toBe("unknown error");
+  expect(errorText({ message: "m", code: true })).toBe("m");
+});
+
+test("crashText adds the stack frames and no other stack line", () => {
+  const stack = `Error: look at ${KEY}\nat ${KEY}\n    at /made/up.js:1:2`;
+  expect(crashText({ message: "m", stack })).toBe("m\n    at /made/up.js:1:2");
+  expect(crashText({ message: "m", stack: Object.create(null) })).toBe("m");
 });
 
 test("the real Slack clients leave the request out of a request error", async () => {
@@ -72,7 +81,7 @@ test("the real Slack clients leave the request out of a request error", async ()
   const ack = jest.fn(async () => {});
   const body = { command: "/ask", text: "q", user_id: "U2", channel_id: "C1", team_id: "T1", response_url: `http://127.0.0.1:1/${KEY}` };
   await expect(app.processEvent({ body, ack })).rejects.toThrow("ECONNREFUSED");
-  expect(lines.filter((line) => line.startsWith("SlackAdapter handler failed: connect ECONNREFUSED"))).toHaveLength(1);
+  expect(lines.filter((line) => line.startsWith("SlackAdapter event failed: connect ECONNREFUSED"))).toHaveLength(1);
   expect(lines.join("\n")).toContain("SlackAdapter /ask respond failed: connect ECONNREFUSED");
   expect(lines.join("\n")).not.toContain(KEY);
 });
@@ -89,7 +98,7 @@ test("the Slack handlers log one line for a client error", async () => {
   const logger = { error: collect };
   const client = { chat: { postMessage: fail } };
   const ok = async () => {};
-  // The respond() after a failed one has no catch of its own, so it works.
+  // The respond() after a failed one has no catch, so here it succeeds.
   const failOnce = () => jest.fn(ok).mockImplementationOnce(fail);
 
   await handlers.app_mention({ event: { text: "" }, client, logger });
