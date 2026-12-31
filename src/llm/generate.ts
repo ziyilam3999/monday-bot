@@ -5,12 +5,11 @@ import { resolveModel } from "./modelConfig";
 // copied; helpGate.ts itself is untouched). Pure constants, no I/O.
 import { BOT_NAME_TOKENS, GREETING_LEXICON } from "../telegram/helpGate";
 
-const MODEL = resolveModel();
-// #3136 fix 1: Haiku 5.5's DEFAULT (unset-effort) thinking budget spends tokens
+// #3136 fix 1: the model's DEFAULT (unset-effort) thinking budget spends tokens
 // BEFORE the text block, so the old 1024 cap truncated real-size how-to replies
-// (review probe: 2/3 runs stopped at max_tokens). 8192 = 4x the classifier's
-// medium-effort 2048 cap - ample for default thinking plus the 50-400-word
-// answer target, and at $0.50/MTok output the worst case is $0.004 per reply.
+// (review probe on Haiku 5.5: 2/3 runs stopped at max_tokens). 8192 leaves room
+// for default thinking plus the 50-400-word answer target; at $10/MTok the output
+// costs at most $0.082 per call, and a backstop retry is a second call.
 const MAX_TOKENS = 8192;
 
 export const SYSTEM_PROMPT =
@@ -710,7 +709,7 @@ export async function generateAnswer(
     client = getClient();
   } catch (err) {
     // No credentials: degrade gracefully to offline mode rather than crashing
-    // the whole pipeline. Real production deployments will have OAuth or
+    // the whole pipeline. Real production deployments will have
     // ANTHROPIC_API_KEY configured; this branch is the e2e safety net.
     console.warn(
       `[generateAnswer] no Anthropic credentials, returning offline answer: ${(err as Error).message}`,
@@ -773,7 +772,7 @@ export async function generateAnswer(
 
 /**
  * Private helper: one model call returning the trimmed concatenated text of all
- * text blocks. NO sampling parameter is sent — Haiku 5.5 rejects non-default
+ * text blocks. NO sampling parameter is sent — Sonnet 5.6 rejects non-default
  * sampling (#3136), and the determinism doctrine (#1195) now rests on prompt
  * wording. The backstop differentiates its retry by the CHANGED directive.
  */
@@ -783,7 +782,7 @@ async function callModel(
   callSite = "generateAnswer",
 ): Promise<string> {
   const response = await client.messages.create({
-    model: MODEL,
+    model: resolveModel(), // read per call: .env is loaded after the imports
     max_tokens: MAX_TOKENS,
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: userContent }],

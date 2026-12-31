@@ -4,6 +4,7 @@
  * EMPTY string when `ANTHROPIC_MODEL=""`. Empty must mean "unset".
  */
 import { DEFAULT_MODEL, resolveModel, pricingForModel } from "../src/llm/modelConfig";
+import { buildLlmFilterMapper } from "../src/jira/nlFilterMapper";
 
 const LEGACY_ID = "claude-haiku-4-5-20251001";
 
@@ -30,11 +31,29 @@ describe("resolveModel (#3136 fix 2: empty-string fallback)", () => {
     expect(resolveModel()).toBe(LEGACY_ID);
   });
 
-  test("default id is Haiku 5.5 and the 4.x override prices on the legacy card", () => {
+  test("default id is Sonnet 5.6 and the Haiku overrides price on their own cards", () => {
     delete process.env.ANTHROPIC_MODEL;
-    expect(DEFAULT_MODEL).toBe("claude-haiku-5-5");
-    expect(resolveModel()).toBe("claude-haiku-5-5");
+    expect(DEFAULT_MODEL).toBe("claude-sonnet-5-6");
+    expect(resolveModel()).toBe("claude-sonnet-5-6");
     expect(pricingForModel(LEGACY_ID)).toEqual({ inputPerMTok: 1.0, outputPerMTok: 5.0 });
-    expect(pricingForModel(DEFAULT_MODEL)).toEqual({ inputPerMTok: 0.1, outputPerMTok: 0.5 });
+    expect(pricingForModel("claude-haiku-4-5")).toEqual({ inputPerMTok: 1.0, outputPerMTok: 5.0 });
+    expect(pricingForModel("claude-haiku-5-5")).toEqual({ inputPerMTok: 0.1, outputPerMTok: 0.5 });
+    expect(pricingForModel(DEFAULT_MODEL)).toEqual({ inputPerMTok: 2, outputPerMTok: 10 });
+    expect(pricingForModel("claude-haiku-made-up")).toEqual({ inputPerMTok: 2, outputPerMTok: 10 });
+  });
+
+  test("the filter mapper asks the default, or ANTHROPIC_MODEL set after the import, with max_tokens 8192", async () => {
+    const createMessage = jest.fn(async (_req: { model: string; max_tokens: number }) => ({ content: [] }));
+    const vocab = { symptoms: new Set<string>(), featureIds: new Set<string>(), flowIds: new Set<string>() };
+    delete process.env.ANTHROPIC_MODEL;
+    const mapper = buildLlmFilterMapper({ createMessage });
+    await mapper.map("anything", vocab);
+    process.env.ANTHROPIC_MODEL = "made-up-model";
+    await mapper.map("anything", vocab);
+    await buildLlmFilterMapper({ createMessage, model: "made-up-dep" }).map("anything", vocab);
+    expect(createMessage.mock.calls.map(([req]) => req.model)).toEqual(["claude-sonnet-5-6", "made-up-model", "made-up-dep"]);
+    const [req] = createMessage.mock.calls[0];
+    expect(req.max_tokens).toBe(8192);
+    expect(Object.keys(req).sort()).toEqual(["max_tokens", "messages", "model", "output_config", "system"]);
   });
 });

@@ -7,7 +7,7 @@
  * vocabulary, as JSON matching `StructuredFilter`. The PURE `buildJqlFromFilter`
  * then turns that filter into the JQL string — no LLM in the builder.
  *
- * Classification-shape → Haiku tier (resolved via `src/llm/modelConfig.ts`),
+ * Classification-shape → the model `resolveModel()` gives (`src/llm/modelConfig.ts`),
  * classifier reasoning effort (CLASSIFIER_EFFORT) and NO sampling parameter
  * (mirrors `src/llm/generate.ts`).
  *
@@ -27,9 +27,8 @@ import { CLASSIFIER_EFFORT, resolveModel } from "../llm/modelConfig";
 import { categorizeDefect } from "../triage/categorizeDefect";
 import { LabelVocab, StructuredFilter } from "./jqlFromFilter";
 
-const MODEL = resolveModel();
-// 2048: medium effort thinks ~500+ tokens BEFORE the text block; 512 truncated (plan risk 5 remedy)
-const MAX_TOKENS = 2048;
+// 8192: medium effort can think BEFORE the text block; a low cap can cut the JSON off
+const MAX_TOKENS = 8192;
 
 /** The injectable message-creating call (production wraps `getClient()`). */
 export type MessagesCreate = (req: {
@@ -47,7 +46,7 @@ export interface NlFilterMapper {
 export interface LlmFilterMapperDeps {
   /** Injected for tests (a fake returning canned JSON). Defaults to `getClient()`. */
   createMessage?: MessagesCreate;
-  /** Model override; defaults to the Haiku-tier `ANTHROPIC_MODEL`. */
+  /** Model override; defaults to `resolveModel()`. */
   model?: string;
 }
 
@@ -252,7 +251,6 @@ function defaultCreateMessage(): MessagesCreate {
  * the (injected or default) LLM client and parses its JSON defensively.
  */
 export function buildLlmFilterMapper(deps: LlmFilterMapperDeps = {}): NlFilterMapper {
-  const model = deps.model ?? MODEL;
   return {
     async map(question: string, vocab: LabelVocab): Promise<StructuredFilter> {
       // Test mode short-circuits to the shared deterministic extraction (no client).
@@ -261,7 +259,7 @@ export function buildLlmFilterMapper(deps: LlmFilterMapperDeps = {}): NlFilterMa
       let filter: StructuredFilter;
       try {
         const response = await create({
-          model,
+          model: deps.model ?? resolveModel(), // read per call
           max_tokens: MAX_TOKENS,
           output_config: { effort: CLASSIFIER_EFFORT },
           system: buildSystemPrompt(vocab),
