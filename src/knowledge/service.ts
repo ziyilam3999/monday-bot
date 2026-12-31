@@ -31,8 +31,9 @@ const NO_DOCUMENTS_ANSWER =
  * #3299 — exact-key lookup leg. A question that NAMES an issue key pins that
  * issue's chunks first (or live-fetches exactly that issue when unindexed).
  * Bounds: at most MAX_NAMED_KEYS distinct keys resolved per question;
- * <= MAX_CHUNKS_PER_NAMED_SOURCE chunks per named source (its first passages
- * in index order); the named chunks DISPLACE the vector tail (total context
+ * <= MAX_CHUNKS_PER_NAMED_SOURCE chunks per named source (its first three
+ * passages and its last, so long text does not hide the end of the comments);
+ * the named chunks DISPLACE the vector tail (total context
  * stays topK — they never grow it); each live fetch is time-boxed
  * (LIVE_FETCH_TIMEOUT_MS) and the whole live leg of one question carries a
  * deadline (LIVE_LEG_DEADLINE_MS). Leg composition: SEQUENTIAL fetches in
@@ -41,7 +42,11 @@ const NO_DOCUMENTS_ANSWER =
  * budgets rather than overshooting the leg bound (plan-review r2 LOW-2).
  */
 const MAX_NAMED_KEYS = 3;
-const MAX_CHUNKS_PER_NAMED_SOURCE = 3;
+const MAX_CHUNKS_PER_NAMED_SOURCE = 4;
+const pickNamed = <T>(all: T[]): T[] =>
+  all.length <= MAX_CHUNKS_PER_NAMED_SOURCE
+    ? all
+    : [...all.slice(0, MAX_CHUNKS_PER_NAMED_SOURCE - 1), all[all.length - 1]];
 const LIVE_FETCH_TIMEOUT_MS = 5_000;
 const LIVE_LEG_DEADLINE_MS = 10_000;
 
@@ -54,6 +59,7 @@ export interface LiveIssue {
   summary: string;
   descriptionText: string;
   commentTexts: string[];
+  bugTexts?: string[];
   /**
    * #3307 — live metadata for the facts line, mapped only when the fetch
    * requested those fields (the one-issue fetcher does; old stubs don't).
@@ -330,7 +336,7 @@ export class KnowledgeService {
    * #3299 — the answer path with the exact-key leg in front of the vector
    * pipeline. A question that names no configured key takes the UNTOUCHED
    * branch: `retrieve()` → generator, byte-identical to today (AC-8 parity).
-   * A named key is pinned FIRST (its indexed chunks, <= 3 passages in index
+   * A named key is pinned FIRST (its indexed chunks, <= 4 passages in index
    * order) or live-fetched (one read-only fetch of exactly that issue) when
    * unindexed; the live leg is sequential with a whole-leg deadline; a key Jira
    * does not hand back (miss, error, or timeout) gets an honest answer naming
@@ -363,10 +369,10 @@ export class KnowledgeService {
 
     for (const key of namedKeys) {
       const source = `jira:${key}`;
-      // Named + indexed: pin its first passages, ahead of every vector hit.
+      // Named + indexed: pin its passages, ahead of every vector hit.
       const indexed = this.vectorIndex.getChunksBySource(source);
       if (indexed.length > 0) {
-        for (const c of indexed.slice(0, MAX_CHUNKS_PER_NAMED_SOURCE)) {
+        for (const c of pickNamed(indexed)) {
           const chunk: LlmChunk = {
             id: c.id,
             text: c.text,
@@ -446,7 +452,7 @@ export class KnowledgeService {
    * so N slow fetches can never overshoot LIVE_LEG_DEADLINE_MS. Expiry, an
    * errored fetch, and an empty result are all honest misses (timeout / not
    * found) — the answer path never hangs on Jira (#3286 regression class).
-   * The fetched text fills the context ONLY (<= 3 passages); it is NOT added
+   * The fetched text fills the context ONLY (<= 4 passages); it is NOT added
    * to the index — the next 6-hourly sync indexes it anyway.
    */
   private async fetchIssueLive(
@@ -481,12 +487,13 @@ export class KnowledgeService {
     const body = [
       issue.key,
       issue.summary,
+      ...(issue.bugTexts ?? []),
       issue.descriptionText,
       ...issue.commentTexts,
     ]
       .filter(Boolean)
       .join("\n\n");
-    const passages = splitIntoPassages(body).slice(0, MAX_CHUNKS_PER_NAMED_SOURCE);
+    const passages = pickNamed(splitIntoPassages(body));
     const chunks: LlmChunk[] = passages.map((passage, i) => {
       const chunk: LlmChunk = {
         id: `live:${key}:${i}`,

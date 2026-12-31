@@ -418,7 +418,9 @@ describe("privacy (AC-8)", () => {
   it("privacy: REAL buildIssueFetcher + fake fetchImpl whose assignee carries displayName AND emailAddress → display name rendered, no @-shaped string", async () => {
     const { generator } = makeGenerator();
     const pages = [metaFixture.privacyPage];
-    const fakeFetch = jest.fn(async () => jsonResponse(pages[0])) as unknown as typeof fetch;
+    const fakeFetch = jest.fn(async (url: string) =>
+      jsonResponse(url.endsWith("/rest/api/3/field") ? [] : pages[0]),
+    ) as unknown as typeof fetch;
     const realFetcher = buildIssueFetcher(
       { baseUrl: "https://example.atlassian.net", email: "a@b.c", apiToken: "tok" },
       fakeFetch,
@@ -426,7 +428,7 @@ describe("privacy (AC-8)", () => {
     const svc = makeService({ generator, lookup: lookupConfig(realFetcher) });
     await indexNeighbours(svc); // DEMO-673 unindexed → the live leg runs
     const result = await svc.query("What is the status of DEMO-673?");
-    expect(fakeFetch).toHaveBeenCalledTimes(1);
+    expect(fakeFetch).toHaveBeenCalledTimes(2); // the field list, then the one search
     expect(result.answer).toContain("Dana Demo"); // display name rendered
     expect(result.answer).toContain("In Review");
     expect(result.answer).toContain("Unresolved");
@@ -449,6 +451,7 @@ describe("fields lock (AC-9)", () => {
     const pages = [metaFixture.emptyPage, metaFixture.privacyPage]; // 1st: sync, 2nd: one-issue
     let calls = 0;
     const fakeFetch = jest.fn(async (url: string) => {
+      if (url.endsWith("/rest/api/3/field")) return jsonResponse([]);
       urls.push(url);
       const page = pages[calls];
       calls++;

@@ -20,6 +20,8 @@ export interface JiraIssue {
   summary: string;
   descriptionText: string;
   commentTexts: string[];
+  /** The bug fields that hold text, each as "<name>:\n<text>"; omitted when none. */
+  bugTexts?: string[];
   projectKey?: string;
   /** Issue labels (`fields.labels`); omitted when the issue carries none. */
   labels?: string[];
@@ -157,6 +159,40 @@ export function basicAuthHeader(config: JiraClientConfig): string {
   return `Basic ${Buffer.from(`${config.email}:${config.apiToken}`).toString("base64")}`;
 }
 
+/** Rich text fields of a bug ticket, found on a site by name; the order of the text. */
+const BUG_FIELD_NAMES = [/^steps to reproduce$/i, /^expected results?$/i, /^actual results?$/i];
+
+type BugField = { id: string; name: string };
+
+/**
+ * Reads the bug fields from the site's field list. A failed read gives the last
+ * good answer, or none, so a load goes on. `reuse` takes the last good answer
+ * without a read and waits less, for the time-boxed one-issue fetch.
+ */
+function bugFieldReader(config: JiraClientConfig, fetchImpl: typeof fetch, reuse = false) {
+  let last: BugField[] | undefined;
+  return async (): Promise<BugField[]> => {
+    if (reuse && last) return last;
+    try {
+      const res = await fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/rest/api/3/field`, {
+        headers: { Authorization: basicAuthHeader(config), Accept: "application/json" },
+        signal: AbortSignal.timeout(reuse ? 2_000 : 15_000),
+      });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const all = (await res.json()) as Array<Partial<BugField> | null>;
+      const named = all.flatMap((f) =>
+        typeof f?.id === "string" && typeof f.name === "string"
+          ? [{ id: f.id, name: f.name.trim() }]
+          : [],
+      );
+      last = BUG_FIELD_NAMES.flatMap((wanted) => named.filter((f) => wanted.test(f.name)));
+    } catch {
+      console.warn("Jira: the field list was not read");
+    }
+    return last ?? [];
+  };
+}
+
 /** Parameters for the single shared paginated-GET helper. */
 interface PaginatedSearchParams {
   /** Raw (un-encoded) JQL — encoded once inside the helper. */
@@ -165,6 +201,8 @@ interface PaginatedSearchParams {
   fields: string;
   /** Page size; default 100. */
   maxResults?: number;
+  /** Added to `fields`, and their text to each issue. */
+  bugFields?: BugField[];
 }
 
 /**
@@ -194,6 +232,9 @@ async function fetchPaginatedIssues(
   // `isLast` and keeps echoing a cursor (1000 pages * 100 = 100k issues).
   const MAX_PAGES = 1000;
 
+  const bugFields = params.bugFields ?? [];
+  const fields = [params.fields, ...bugFields.map((f) => f.id)].join(",");
+
   const out: JiraIssue[] = [];
   let token: string | undefined;
   let pages = 0;
@@ -202,7 +243,7 @@ async function fetchPaginatedIssues(
   for (;;) {
     let url =
       `${base}/rest/api/3/search/jql?jql=${encodeURIComponent(params.jql)}` +
-      `&fields=${params.fields}&maxResults=${maxResults}`;
+      `&fields=${fields}&maxResults=${maxResults}`;
     if (token) url += `&nextPageToken=${encodeURIComponent(token)}`;
     const res = await fetchImpl(url, {
       headers: {
@@ -222,7 +263,7 @@ async function fetchPaginatedIssues(
     };
     const issues = Array.isArray(data.issues) ? data.issues : [];
     for (const raw of issues) {
-      const mapped = toJiraIssue(raw);
+      const mapped = toJiraIssue(raw, bugFields);
       if (mapped) out.push(mapped);
     }
     token = typeof data.nextPageToken === "string" ? data.nextPageToken : undefined;
@@ -241,7 +282,7 @@ async function fetchPaginatedIssues(
  * Build a `JiraFetcher` for the KNOWLEDGE scope (all issues in a project) backed
  * by the real Atlassian REST API. Constructed FROM the shared
  * `fetchPaginatedIssues` helper — it only parameterizes the JQL (`project=<KEY>`)
- * and `fields` (`summary,description,comment`); the auth + cursor loop are NOT
+ * and `fields` (`summary,description,comment`, plus the site's bug fields); the auth + cursor loop are NOT
  * re-implemented here. The knowledge-sync URL contract (locked by
  * `tests/jira.test.ts`) is byte-identical to the pre-extraction behavior.
  *
@@ -257,12 +298,14 @@ export function buildJiraFetcher(
       "buildJiraFetcher: no global fetch available; pass an explicit fetchImpl",
     );
   }
+  const readBugFields = bugFieldReader(config, fetchImpl);
   return {
     async fetchIssues(projectKey: string): Promise<JiraIssue[]> {
       return fetchPaginatedIssues(config, fetchImpl, {
         jql: `project=${projectKey}`,
         fields: "summary,description,comment",
         maxResults: 100,
+        bugFields: await readBugFields(),
       });
     },
   };
@@ -292,6 +335,7 @@ export function buildIssueFetcher(
       "buildIssueFetcher: no global fetch available; pass an explicit fetchImpl",
     );
   }
+  const readBugFields = bugFieldReader(config, fetchImpl, true);
   return {
     async fetchIssue(key: string): Promise<JiraIssue | null> {
       const issues = await fetchPaginatedIssues(config, fetchImpl, {
@@ -299,6 +343,7 @@ export function buildIssueFetcher(
         fields:
           "summary,description,comment,status,assignee,priority,resolution,updated",
         maxResults: 1,
+        bugFields: await readBugFields(),
       });
       return issues.length > 0 ? issues[0] : null;
     },
@@ -386,7 +431,7 @@ const nameOf = (v: unknown): string | undefined =>
     ? (v as { name: string }).name
     : undefined;
 
-function toJiraIssue(raw: unknown): JiraIssue | null {
+function toJiraIssue(raw: unknown, bugFields: BugField[]): JiraIssue | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as {
     key?: unknown;
@@ -408,6 +453,11 @@ function toJiraIssue(raw: unknown): JiraIssue | null {
     adfToText(c?.body),
   );
   const issue: JiraIssue = { key: r.key, summary, descriptionText, commentTexts };
+  const bugTexts = bugFields.flatMap(({ id, name }) => {
+    const text = adfToText((fields as Record<string, unknown>)[id]);
+    return text ? [`${name}:\n${text}`] : [];
+  });
+  if (bugTexts.length > 0) issue.bugTexts = bugTexts;
   if (typeof fields.project?.key === "string") issue.projectKey = fields.project.key;
   // Extended mapping (AC-11): surface labels + issuetype for the categorizer.
   if (Array.isArray(fields.labels)) {
@@ -474,6 +524,7 @@ export class JiraSync {
         const body = [
           issue.key,
           issue.summary,
+          ...(issue.bugTexts ?? []),
           issue.descriptionText,
           ...issue.commentTexts,
         ]
