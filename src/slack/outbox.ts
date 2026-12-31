@@ -35,9 +35,9 @@ function parseMessage(file: string, id: string): { text: string; thread: string 
   return m;
 }
 
-/** Posts the files of the outbox folder to one channel, each at most once. */
+/** Posts the files of the outbox folder to one channel. A message that may have arrived is not posted again. */
 export class Outbox {
-  private readonly slips = new Map<string, { channel: string; ts: string }>();
+  private readonly slips = new Map<string, { channel: string; ts: string; thread?: string | null }>();
   private running?: Promise<void>;
   private readonly told = new Set<string>();
 
@@ -47,7 +47,7 @@ export class Outbox {
     return path.join(this.opts.dir, folder, name);
   }
 
-  /** Checks the folder and reads what an earlier run left. False: not usable, the operator is told. */
+  /** Checks the folder, makes its subfolders and sorts what an earlier run left. False: not usable, the operator is told. */
   prepare(): boolean {
     const off = (why: string) => (this.opts.alert(`outbox: off, ${why}`), false);
     try {
@@ -55,11 +55,11 @@ export class Outbox {
       if (!st.isDirectory() || (st.mode & 0o077) !== 0) return off("it is not a folder with mode 700");
       for (const f of FOLDERS) fs.mkdirSync(this.at(f), { recursive: true, mode: 0o700 });
       for (const name of fs.readdirSync(this.at("sent")).filter((n) => !n.startsWith("."))) {
-        const { channel, ts } = JSON.parse(fs.readFileSync(this.at("sent", name), "utf8"));
+        const { channel, ts, thread } = JSON.parse(fs.readFileSync(this.at("sent", name), "utf8"));
         if (typeof channel !== "string" || typeof ts !== "string") return off("a slip is damaged");
-        this.slips.set(name.slice(0, -5), { channel, ts });
+        this.slips.set(name.slice(0, -5), { channel, ts, thread });
       }
-      // Left by a stop in the middle of a post.
+      // Left by a stop in the middle of a post, or by a move that failed after it.
       for (const name of fs.readdirSync(this.at("sending"))) {
         if (this.slips.has(name.slice(0, -5))) fs.unlinkSync(this.at("sending", name));
         else this.unsure(name);
@@ -87,21 +87,21 @@ export class Outbox {
     let msg: ReturnType<typeof parseMessage>;
     try {
       msg = parseMessage(this.at("new", name), id);
-      if (this.slips.has(id) || fs.existsSync(this.at("unsure", name))) throw new Error("used id");
+      const used = FOLDERS.slice(1).some((f) => fs.existsSync(this.at(f, name)));
+      if (used || this.slips.get(msg.thread ?? "")?.thread) throw new Error("used id, or a reply to a reply");
     } catch {
       fs.renameSync(this.at("new", name), this.at("refused", name));
       this.opts.alert("outbox: a file broke the rules and was not posted, see the folder refused");
       return;
     }
-    const parent = this.slips.get(msg.thread ?? "");
-    if (msg.thread && !parent && fs.existsSync(this.at("new", `${msg.thread}.json`))) return;
-    const { channel } = this.opts;
+    if (msg.thread && FOLDERS.slice(0, 2).some((f) => fs.existsSync(this.at(f, `${msg.thread}.json`)))) return;
+    const [parent, channel] = [this.slips.get(msg.thread ?? ""), this.opts.channel];
     const reply = parent?.channel === channel ? { thread_ts: parent.ts, reply_broadcast: msg.also_channel } : {};
     fs.renameSync(this.at("new", name), this.at("sending", name));
     try {
       const { ts } = await this.opts.post({ channel, text: msg.text, ...reply });
       if (!ts) throw new Error("no message number");
-      this.slips.set(id, { channel, ts });
+      this.slips.set(id, { channel, ts, thread: msg.thread });
       const slip = JSON.stringify({ ...msg, channel, ts, at: new Date().toISOString() });
       fs.writeFileSync(this.at("sent", `.${name}`), slip, { mode: 0o600 });
       fs.renameSync(this.at("sent", `.${name}`), this.at("sent", name));
@@ -130,12 +130,12 @@ export class Outbox {
   }
 }
 
-/** The reason when it is known that Slack posted nothing, else undefined. The codes are those of @slack/web-api. */
+/** The reason when it is known that Slack posted nothing, else undefined. The slack_ codes are those of @slack/web-api. */
 function notPosted(err: unknown): string | undefined {
   const e = err as { code?: string; data?: { error?: string }; original?: { code?: string } };
-  const no = e.data?.error ?? "refused";
-  // After these two the post may be there.
-  if (e.code === "slack_webapi_platform_error") return /^(fatal|internal)_error$/.test(no) ? undefined : no;
+  const no = e.data?.error ?? "";
+  // After these two, or an answer that is no error word (one cut short), the post may be there.
+  if (e.code === "slack_webapi_platform_error") return /^(?!(fatal|internal)_error$)\w+$/.test(no) ? no : undefined;
   if (e.code === "slack_webapi_rate_limited_error") return "too many requests";
   return NOT_REACHED.find((code) => code === e.original?.code);
 }
