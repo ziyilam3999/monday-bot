@@ -190,7 +190,6 @@ describe("saved Confluence pages", () => {
     expect(h.alerts).toHaveLength(1);
     expect(savedIds()).toEqual(["1", "2"]);
     expect(h.logs.join()).not.toMatch(/Title|secret|fixture\.example/);
-    // Page 1 is gone in Confluence: gone from the index and from the copy.
     await h.tick(["2", "3"]);
     expect(await h.answer()).toBe("confluence:2,confluence:3");
     expect(h.knowledge.getChunkCountForSource("confluence:2")).toBe(1);
@@ -209,10 +208,11 @@ describe("saved Confluence pages", () => {
   it("pages that Confluence gave are not mixed with saved ones", async () => {
     await start({ DEMO: ["1", "2"] });
     let end: (load: Load) => void = () => undefined;
-    // A load by hand is good before the first load fails.
+    // A load by hand gives a part of the list before the first load fails.
     const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)) };
     const h = await start(state, {}, { wait: false });
     state.DEMO = ["2"];
+    h.cutShort.on = true;
     await h.sources.syncConfluence();
     end(GONE);
     await h.sources.ready;
