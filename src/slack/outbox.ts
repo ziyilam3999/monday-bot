@@ -9,7 +9,7 @@ import type { TelegramTransport } from "../telegram/transport";
 const FOLDERS = ["new", "sending", "sent", "unsure", "refused"] as const;
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const TICK_MS = 30_000;
-/** Telegram takes 20 messages a minute in a group. */
+/** Telegram takes at most 20 messages a minute in a group. */
 const COPIES_PER_LOOK = 5;
 const NOT_REACHED = ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"]; // from before a connection stood
 
@@ -27,7 +27,6 @@ export interface OutboxOptions {
   copy?: (text: string) => Promise<{ chat: number; message_id?: number }>;
 }
 
-/** The slip of a copy. Its states are in docs/outbox.md. */
 type Copy = { text: string; copy: "waiting" | "trying" | "sent" | "failed"; chat?: number; message_id?: number };
 
 function parseMessage(file: string, id: string): { text: string; thread: string | null; also_channel: boolean } {
@@ -78,7 +77,8 @@ export class Outbox {
       const copied = fs.existsSync(this.at("copied")) ? fs.readdirSync(this.at("copied")) : [];
       for (const name of copied.filter((n) => !n.startsWith("."))) {
         const c = JSON.parse(fs.readFileSync(this.at("copied", name), "utf8"));
-        if (!name.endsWith(".json") || !c.copy || !c.text) return off("a slip is damaged");
+        const known = ["waiting", "trying", "sent", "failed"].includes(c.copy) && c.text && typeof c.text === "string";
+        if (!name.endsWith(".json") || !known) return off("a slip is damaged");
         this.copies.set(name.slice(0, -5), c);
       }
       // Left by a stop in the middle of a post, or by a move that failed after it.
@@ -112,7 +112,7 @@ export class Outbox {
     return [...this.slips.values()].some((s) => s.channel === channel && s.ts === threadTs);
   }
 
-  /** Is this Telegram message a copy of the outbox? */
+  /** Is this Telegram message a copy that is noted as sent? */
   ownsCopy(chat: number, messageId: number): boolean {
     return [...this.copies.values()].some((c) => c.chat === chat && c.message_id === messageId);
   }
@@ -145,6 +145,7 @@ export class Outbox {
     if (msg.thread && FOLDERS.slice(0, 2).some((f) => fs.existsSync(this.at(f, `${msg.thread}.json`)))) return;
     const [parent, channel] = [this.slips.get(msg.thread ?? ""), this.opts.channel];
     const reply = parent?.channel === channel ? { thread_ts: parent.ts, reply_broadcast: msg.also_channel } : {};
+    if (this.opts.copy) for (const f of FOLDERS.slice(0, 2)) fs.accessSync(this.at(f), fs.constants.W_OK); // else it is not tried
     if (this.opts.copy && !this.copies.has(id)) this.note(id, { text: msg.text, copy: "waiting" });
     fs.renameSync(this.at("new", name), this.at("sending", name));
     try {
@@ -171,7 +172,7 @@ export class Outbox {
     this.copies.set(id, copy);
   }
 
-  /** One try for each waiting copy, noted before it starts. After a code of NOT_REACHED it waits for the next look. */
+  /** Tries up to COPIES_PER_LOOK waiting copies, each noted before its try. A code of NOT_REACHED ends this; that copy waits. */
   private async sendCopies(): Promise<void> {
     const { copy } = this.opts;
     const waiting = [...this.copies].filter(([, c]) => c.copy === "waiting").slice(0, COPIES_PER_LOOK);
@@ -184,7 +185,7 @@ export class Outbox {
       const again = NOT_REACHED.includes(err.code ?? "");
       this.note(id, { ...c, copy: again ? "waiting" : "failed" });
       if (again) return;
-      this.opts.alert(`outbox: a copy to Telegram failed (${err.message}) and is not sent again`);
+      this.opts.alert(`outbox: a copy to Telegram may not have arrived (${err.message}) and is not sent again`);
     }
   }
 
@@ -224,13 +225,13 @@ export function slackPoster(token: string, slackApiUrl?: string): OutboxPoster {
   return (msg) => client.chat.postMessage({ ...msg, unfurl_links: false } as webApi.ChatPostMessageArguments);
 }
 
-/** Sends to the chat OUTBOX_TELEGRAM_CHAT_ID, a person or a group (negative); undefined unless it is an allowed chat. */
+/** Sends to the chat OUTBOX_TELEGRAM_CHAT_ID, a person or a group (negative); undefined unless it is an allowed chat and a bot token is set. */
 export function telegramCopy(env: NodeJS.ProcessEnv, telegram: () => TelegramTransport): OutboxOptions["copy"] {
   const wanted = env.OUTBOX_TELEGRAM_CHAT_ID?.trim();
   if (!wanted) return undefined;
   const chat = parseTelegramChatIds(env.TELEGRAM_ALLOWED_CHAT_IDS).find((id) => String(id) === wanted);
   if (!chat || !env.TELEGRAM_BOT_TOKEN?.trim()) {
-    console.log("outbox: no copy to Telegram, OUTBOX_TELEGRAM_CHAT_ID is not an allowed chat of the Telegram bot");
+    console.log("outbox: no copy to Telegram, OUTBOX_TELEGRAM_CHAT_ID is not an allowed chat or no Telegram bot is set up");
     return undefined;
   }
   return async (text) => {

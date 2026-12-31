@@ -12,6 +12,7 @@ beforeEach(() => {
   for (const m of ["log", "warn"] as const) jest.spyOn(console, m).mockImplementation(() => undefined);
 });
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -32,7 +33,6 @@ const gone = Object.assign(new Error("x"), { code: "ENOTFOUND" });
 const no = { code: "slack_webapi_platform_error", data: { error: "not_in_channel" } };
 const ok = async () => ({ ts: "1700.1", chat: -100 });
 
-/** `slack` and `telegram` stand in for the two ways; each call is kept. */
 function setup(slack: () => Promise<{ ts: string }>, telegram?: () => Promise<{ chat: number }>) {
   const [posts, copies, alerts] = [[], [], []] as string[][];
   const copy = telegram && ((t: string) => (copies.push(t), telegram()));
@@ -41,22 +41,24 @@ function setup(slack: () => Promise<{ ts: string }>, telegram?: () => Promise<{ 
 }
 
 describe("outbox copy", () => {
-  it("sends the same text once, also when Slack says no or loses the answer, and after a new start", async () => {
+  it("sends the same text once, also when Slack says no or loses the answer, and not again after a new start", async () => {
     put("a");
+    file("new/bad.json", {});
+    file("new/re.json", { v: 1, id: "re", text: "text of re", thread: "a", also_channel: false }); // waits for a
     for (const copies of [["text of a"], []]) {
       const refused = setup(() => Promise.reject(no), ok);
       await refused.box.tick();
       await refused.box.tick();
-      expect([refused.posts.length, refused.copies, state("a"), ls("new")]).toEqual([2, copies, "sent", ["a.json"]]);
+      expect([refused.posts.length, refused.copies, state("a"), ls("new")]).toEqual([2, copies, "sent", ["a.json", "re.json"]]);
     }
     const lost = setup(() => Promise.reject(new Error("lost")), ok);
     put("b");
     await lost.box.tick();
-    expect([ls("unsure"), lost.copies]).toEqual([["a.json", "b.json"], ["text of b"]]);
+    expect([ls("unsure"), lost.copies]).toEqual([["a.json", "b.json", "re.json"], ["text of b", "text of re"]]);
     const plain = setup(ok);
     put("c");
     await plain.box.tick();
-    expect([ls("sent"), ls("copied")]).toEqual([["c.json"], ["a.json", "b.json"]]);
+    expect([ls("sent"), ls("copied")]).toEqual([["c.json"], ["a.json", "b.json", "re.json"]]);
   });
 
   it("tells of a failed copy and does not send it again; the post is not touched", async () => {
@@ -66,38 +68,40 @@ describe("outbox copy", () => {
     expect(copies).toEqual(["text of a", "text of b"]);
     await box.tick();
     expect([posts.length, copies.length, state("a")]).toEqual([2, 2, "failed"]);
-    expect(alerts).toEqual(Array(2).fill("outbox: a copy to Telegram failed (sendMessage failed: HTTP 403) and is not sent again"));
+    expect(alerts).toEqual(Array(2).fill("outbox: a copy to Telegram may not have arrived (sendMessage failed: HTTP 403) and is not sent again"));
   });
 
-  it("posts nothing while the state of a copy cannot be written", async () => {
+  it("does not post or copy a new file while the state of its copy cannot be written or the file cannot be taken", async () => {
     put("a");
     const { box, posts, copies, alerts } = setup(ok, ok);
-    fs.rmdirSync(path.join(dir, "copied"));
-    for (let i = 0; i < 2; i++) await box.tick();
-    expect([posts, copies, ls("new"), alerts.length]).toEqual([[], [], ["a.json"], 1]);
-    fs.mkdirSync(path.join(dir, "copied"));
+    for (const folder of ["copied", "sending"]) {
+      fs.rmdirSync(path.join(dir, folder));
+      for (let i = 0; i < 2; i++) await box.tick();
+      expect([posts, copies, ls("new"), alerts.length]).toEqual([[], [], ["a.json"], 1]);
+      fs.mkdirSync(path.join(dir, folder));
+    }
     await box.tick();
     expect([posts, copies]).toEqual([["text of a"], ["text of a"]]);
   });
 
   it("tries 5 copies in a look and one when Telegram is not reached; a copy that a stop cut does not go again", async () => {
-    file("copied/cut.json", { text: "cut", copy: "trying" });
+    for (const name of ["cut.json", ".left"]) file(`copied/${name}`, { text: "cut", copy: "trying" });
     for (let i = 0; i < 7; i++) put(`p${i}`);
-    const seen: string[] = [];
-    const first = setup(ok, () => (seen.push(state(`p${seen.length}`)), seen.length > 5 ? Promise.reject(gone) : ok()));
+    const [seen, codes] = [[] as string[], [...Array(5), "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"]]; // of tries 6 to 8, all for p5
+    const first = setup(ok, () => (seen.push(state(`p${Math.min(seen.length, 5)}`)), codes[seen.length - 1] ? Promise.reject({ code: codes[seen.length - 1] }) : ok()));
     await first.box.tick();
     expect([first.posts.length, seen, state("p4"), state("p5")]).toEqual([7, Array(5).fill("trying"), "sent", "waiting"]);
-    await first.box.tick();
-    expect([seen.length, state("p5"), state("p6"), first.alerts]).toEqual([6, "waiting", "waiting", []]);
+    for (let i = 0; i < 3; i++) await first.box.tick();
+    expect([seen.length, state("p5"), state("p6"), first.alerts]).toEqual([8, "waiting", "waiting", []]);
     const halt = setup(ok, ok);
-    await halt.box.stop().then(() => halt.box.tick());
+    await halt.box.stop().then(() => halt.box.tick()).then(() => setup(ok).box.tick()); // and one start without the setting
     const next = setup(ok, ok);
     await next.box.tick();
     expect([halt.copies, next.copies, state("cut")]).toEqual([[], ["text of p5", "text of p6"], "trying"]);
   });
 
   it("is off for a damaged slip of a copy", () => {
-    for (const [name, slip] of [["x", { text: "x", copy: "sent" }], ["x.json", { text: "x" }], ["x.json", { copy: "sent" }]] as const) {
+    for (const [name, slip] of [["x", { text: "x", copy: "sent" }], ["x.json", { text: "x", copy: "odd" }], ["x.json", { text: 5, copy: "sent" }], ["x.json", { copy: "sent" }]] as const) {
       file(`copied/${name}`, slip);
       expect(setup(ok, ok)).toMatchObject({ ready: false, alerts: ["outbox: off, a slip is damaged"] });
       setup(ok, ok).box.start();
@@ -106,7 +110,7 @@ describe("outbox copy", () => {
     }
   });
 
-  it("goes to the chat of its setting, tells a broken line from a refusal, and gives up after 30 seconds", async () => {
+  it("goes to the chat of its setting, passes on the code of a failed connection, and gives up after 30 seconds", async () => {
     const sent: unknown[] = [];
     const via = (fetchFn: TelegramFetch, env: object = ENV) =>
       telegramCopy(env as NodeJS.ProcessEnv, () => new HttpTelegramTransport({ botToken: "fixture-placeholder", fetchFn }));
@@ -126,23 +130,19 @@ describe("outbox copy", () => {
     expect(lines).toEqual(Array(6).fill(true));
     await expect(via(() => Promise.reject({ cause: gone }))!("hi")).rejects.toMatchObject({ code: "ENOTFOUND" });
     jest.useFakeTimers();
-    try {
-      const hang: TelegramFetch = (_u, init) => new Promise((_r, reject) => (init!.signal!.onabort = () => reject(new Error("aborted"))));
-      let ended = false;
-      const wait = expect(via(hang)!("hi").finally(() => (ended = true))).rejects.toThrow("sendMessage failed: network error (Error)");
-      await jest.advanceTimersByTimeAsync(29_999);
-      expect(ended).toBe(false);
-      await jest.advanceTimersByTimeAsync(1);
-      await wait;
-    } finally {
-      jest.useRealTimers();
-    }
+    const hang: TelegramFetch = (_u, init) => new Promise((_r, reject) => (init!.signal!.onabort = () => reject(new Error("aborted"))));
+    let ended = false;
+    const wait = expect(via(hang)!("hi").finally(() => (ended = true))).rejects.toThrow("sendMessage failed: network error (Error)");
+    await jest.advanceTimersByTimeAsync(29_999);
+    expect(ended).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await wait;
   });
 
   it("runMonday sends the copy, and a reply to it gets the fixed line, also after a new start", async () => {
     const saved = { ...process.env };
     Object.assign(process.env, ENV, { SLACK_BOT_TOKEN: "bot-token-test-value", SLACK_APP_TOKEN: "app-token-test-value" });
-    Object.assign(process.env, { OUTBOX_DIR: dir, OUTBOX_CHANNEL: "C0FIXTURE" });
+    Object.assign(process.env, { OUTBOX_DIR: dir, OUTBOX_CHANNEL: "C0FIXTURE", MONDAY_TELEGRAM_ASK_LOG: path.join(dir, "asks") });
     put("a");
     file("copied/0-old.json", { text: "x", copy: "sent", chat: -100, message_id: 3 });
     const none = async () => undefined;
@@ -174,8 +174,10 @@ describe("outbox copy", () => {
       expect(await run(-100, 7)).toEqual({ sent: [[-100, REPORT_THREAD_TEXT]], searched: 0 });
       expect(await run(4242, 9, REPORT_THREAD_TEXT)).toEqual({ sent: [[4242, REPORT_THREAD_TEXT]], searched: 0 });
       for (const [chat, id] of [[-100, 8], [4242, 7], [-100, undefined]] as Array<[number, number?]>) {
-        expect(await run(chat, id)).toEqual({ sent: [[chat, "found"]], searched: 1 });
+        expect(await run(chat, id, "other")).toEqual({ sent: [[chat, "found"]], searched: 1 });
       }
+      delete process.env.OUTBOX_DIR;
+      expect(await run(-100, 9, REPORT_THREAD_TEXT)).toMatchObject({ searched: 1 });
     } finally {
       process.env = saved;
     }

@@ -335,7 +335,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
         knowledgeService: knowledge,
         transportFactory: opts.telegramTransportFactory,
         fixedReply: (chat, to) =>
-          to.text === REPORT_THREAD_TEXT || outbox?.ownsCopy(chat, to.message_id) ? REPORT_THREAD_TEXT : undefined,
+          outbox && (to.text === REPORT_THREAD_TEXT || outbox.ownsCopy(chat, to.message_id)) ? REPORT_THREAD_TEXT : undefined,
       });
       await telegram.start();
     } catch (err) {

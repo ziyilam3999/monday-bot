@@ -186,7 +186,7 @@ export class TelegramAdapter {
     // token, a short greeting, or a whole-message help probe gets ONE fixed
     // capability card — ZERO retrieval, ZERO LLM, and NO ask-log line (a card
     // is not an ask; the log must keep meaning "real asks" for the kill
-    // rule). Anything else keeps today's byte-identical doc path below.
+    // rule). A reply that fixedReply knows gets that line; anything else keeps today's byte-identical doc path below.
     const gate = classifyHelpGate(text);
     const fixed = message.reply_to_message && this.fixedReply?.(chatId, message.reply_to_message);
     if (fixed || (gate.card && gate.arm)) {

@@ -13,9 +13,9 @@ the same page and the same sample file (`tests/fixtures/outbox-sample.json`).
 With neither value the outbox is off. With only one, or a value of another shape, it is off and one log line says so.
 
 To send a copy of each message to a Telegram chat too, set `OUTBOX_TELEGRAM_CHAT_ID` to one of the ids in
-`TELEGRAM_ALLOWED_CHAT_IDS` (a group has a negative id; each member of it can read the reports). With another id there is
-no copy and one log line says so. A message posted without the setting is not copied later. The load alert keeps its own
-private chat.
+`TELEGRAM_ALLOWED_CHAT_IDS` (a group has a negative id; each member of it can read the reports and ask the bot). With
+another id, or without `TELEGRAM_BOT_TOKEN`, there is no copy and one log line says so. A message tried only without the
+setting is not copied later. The load alert does not use this setting.
 
 ## What it does
 
@@ -28,10 +28,10 @@ private chat.
 - The operator gets an alert, the same ways as the load alert in [telegram.md](telegram.md): for a file that goes to
   `unsure` or `refused`, and once per reason, until a post goes through, for trouble with Slack, a file or a folder.
 - While the outbox is on, a mention of the bot in the thread of a message that has a slip gets one fixed line and no search.
-- **Copy to Telegram:** the same text, sent at the end of the look in which its file was first tried, also when Slack did not
-  take it. A copy gets one try of at most 30 seconds. When the address of Telegram is not found or the connection is
-  refused, it waits for the next look with the copies behind it; after 5 copies in a look the others wait too.
-- After another failure a copy is not sent again. The operator gets one alert for it, which a stop of the bot can cut.
-- `copied/<id>.json` holds the state: `waiting`, `sent`, `failed` or `trying` (also left by a stop in the middle, with no
-  alert: the copy may be there). A damaged one at the start keeps the outbox off. While `copied` cannot be written, no message is posted.
-- While the outbox is on, a Telegram reply to the copy, or to the fixed line, gets that line and no search.
+- **Copy to Telegram:** the text of a file's first try with the setting on, sent at the end of that look, also when the try
+  went wrong. Sending takes at most 30 seconds. When the address of Telegram is not found or the connection is refused, the
+  copy waits for a later look with the copies behind it; after 5 copies in a look, or a stop of the bot, the others wait too.
+- After another failure, a lost answer too, a copy is not sent again. The operator gets one alert, unless a stop or Telegram cuts it.
+- `copied/<id>.json` holds the state: `waiting`, `sent`, `failed` or `trying` (also left by a stop in the middle, with no alert: the
+  copy may be there). One with no text or an unknown state keeps the outbox off at the start. With the setting on, no new message is posted while `copied` cannot be written.
+- While the outbox is on, a text reply on Telegram to a copy in state `sent`, or to the fixed line, gets that line and no search.

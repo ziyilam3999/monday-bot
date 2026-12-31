@@ -23,7 +23,7 @@ export interface TgUpdate {
 }
 
 export class TelegramTransportError extends Error {
-  /** `code`: the system code of a failed connection, such as ENOTFOUND. */
+  /** `code`: the code of the cause of a failed fetch, such as ENOTFOUND, when it has one. */
   constructor(message: string, readonly code?: string) {
     super(message);
     this.name = "TelegramTransportError";
