@@ -49,7 +49,7 @@ describe("outbox switched on", () => {
     await box.stop();
     void box.tick();
     expect([post.mock.calls.length, ls("sent"), ls("new")]).toEqual([2, ["a.json", "b.json"], ["c.json"]]);
-    expect(clearInterval).toHaveBeenCalledTimes(1);
+    expect((clearInterval as unknown as jest.Mock).mock.calls[0][0] === results[0].value).toBe(true);
   });
 
   it("starts no timer for a folder that others can open, also when the alert throws", () => {
