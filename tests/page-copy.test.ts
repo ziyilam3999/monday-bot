@@ -18,8 +18,7 @@ beforeEach(() => {
   // No test may reach the real home folder.
   jest.spyOn(os, "homedir").mockReturnValue(home);
 });
-afterEach(() => jest.restoreAllMocks());
-afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+afterEach(() => { jest.restoreAllMocks(); fs.rmSync(home, { recursive: true, force: true }); });
 
 const file = (space = "DEMO") => path.join(dir, `${space}.json`);
 const page = (id: string) => ({ id, title: `Title "ë" \\ ${id}`, body: `secret words\nsecret words\nof ${id}` });
@@ -30,9 +29,7 @@ const reply = (first: unknown, second?: unknown) =>
 
 /** One start of the bot; each load of a space takes its current state: page ids, or an error. */
 async function start(state: State, env: Record<string, string> = {}, { inject = true } = {}) {
-  const logs: string[] = [];
-  const alerts: string[] = [];
-  const ticks: Array<() => void> = [];
+  const logs: string[] = [], alerts: string[] = [], ticks: Array<() => void> = [];
   let at = AT;
   const knowledge = new KnowledgeService({
     generator: async (_q, chunks) => ({ answer: [...new Set(chunks.map((c) => c.source))].sort().join(), citations: [] }),
@@ -61,11 +58,7 @@ async function start(state: State, env: Record<string, string> = {}, { inject = 
     now: () => at,
   });
   const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
-  const tick = async (load: Load | Promise<Load>) => {
-    state.DEMO = load;
-    ticks[0]();
-    await settle();
-  };
+  const tick = async (load: Load | Promise<Load>) => { state.DEMO = load; ticks[0](); await settle(); };
   await sources.ready;
   return { logs, alerts, sources, settle, tick, answer: async () => (await knowledge.query("words")).answer };
 }
@@ -94,7 +87,7 @@ describe("saved Confluence pages", () => {
     expect((await start({ DEMO: ["1"] })).logs).toContain("confluence:DEMO pages not saved (EISDIR)");
   });
 
-  it.each<[string, Load]>([["a failed load", new Error("410 Gone")], ["a load of 0 pages", []]])("%s leaves the copy, the next good one replaces it", async (_n, load) => {
+  it.each<[string, Load]>([["a failed load", new Error("410 Gone")], ["a load of 0 pages", []]])("%s leaves the copy; the next good load replaces it, also with one page that fails to index", async (_n, load) => {
     const h = await start({ DEMO: ["1", "2"] });
     expect(JSON.parse(fs.readFileSync(file(), "utf8"))).toEqual({ version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1"), page("2")] });
     await h.tick(load);
@@ -102,6 +95,9 @@ describe("saved Confluence pages", () => {
     // Page 1 is gone in Confluence.
     await h.tick(["2", "3"]);
     expect(savedIds()).toEqual(["2", "3"]);
+    await h.tick(["4", "5", ""]);
+    expect(h.logs).toContain("ConfluenceSync: spaceKey=DEMO indexed=2 failed=1");
+    expect(savedIds()).toEqual(["4", "5", ""]);
     expect(h.logs.join()).not.toMatch(/Title|secret|fixture\.example/);
   });
 
@@ -139,7 +135,7 @@ describe("saved Confluence pages", () => {
     expect(savedIds()).toEqual(["2"]);
   });
 
-  it("refuses a folder in a git repo, a relative one and one open to others", async () => {
+  it("refuses a folder in a git repo, also behind a link and '..', a relative one and one open to others", async () => {
     const refused = async (folder: string, why: string) => {
       const h = await start({ DEMO: ["1"] }, { MONDAY_PAGES_DIR: folder });
       expect(h.logs.filter((l) => l.includes("not kept on disk"))).toEqual([`Confluence pages are not kept on disk: ${why}`]);
@@ -147,10 +143,12 @@ describe("saved Confluence pages", () => {
     };
     const inRepo = "the folder is inside a git repo";
     const repo = path.join(home, "repo");
-    fs.mkdirSync(path.join(repo, "sub"), { recursive: true });
+    for (const d of [repo, path.join(home, "b", "sub")]) fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(repo, ".git"), "gitdir: elsewhere");
     fs.symlinkSync(path.join(repo, "sub"), path.join(home, "link"));
-    await refused(path.join(repo, "pages"), inRepo);
+    fs.symlinkSync(path.join(home, "b", "sub"), path.join(repo, "link"));
+    for (const tail of ["link/../pages", "link/.."]) await refused(`${repo}/${tail}`, inRepo);
+    expect(fs.readdirSync(repo).sort()).toEqual([".git", "link", "sub"]);
     await refused(path.join(home, "link", "new", "pages"), inRepo);
     expect(fs.readdirSync(path.join(repo, "sub"))).toEqual([]);
     await refused("~/pages", "the path is not absolute");

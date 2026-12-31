@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { KnowledgeService, IssueLookupOptions } from "./service";
 import { SourceHealth } from "./health";
 import { AppConfig } from "../config/config";
@@ -202,8 +203,9 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       const sync = new ConfluenceSync({ knowledge: deps.knowledge, fetcher, logger });
       confluenceSync = sync;
       confluenceSpaces.push(...spaces);
-      // Pages of an injected fetcher do not go to the default folder.
-      const dir = env.MONDAY_PAGES_DIR?.trim() || (deps.confluenceFetcher ? undefined : defaultPagesDir());
+      // The check and the write get one text, so a link cannot give them two folders, and pages of an injected fetcher do not go to the default folder.
+      const setting = env.MONDAY_PAGES_DIR?.trim();
+      const dir = setting ? path.normalize(setting) : deps.confluenceFetcher ? undefined : defaultPagesDir();
       const refused = dir && preparePagesDir(dir);
       if (refused) log(`Confluence pages are not kept on disk: ${refused}`);
       else if (dir) {
