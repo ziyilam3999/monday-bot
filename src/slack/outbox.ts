@@ -106,7 +106,7 @@ export class Outbox {
     }
   }
 
-  /** True when this look must end: Slack asks to wait or was not reached. */
+  /** True when this look must end: Slack names a time to wait, its address is not found or the connection is refused. */
   private async take(name: string): Promise<boolean | void> {
     const id = name.endsWith(".json") ? name.slice(0, -5) : "";
     let msg: ReturnType<typeof parseMessage>;

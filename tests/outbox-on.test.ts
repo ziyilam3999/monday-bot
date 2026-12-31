@@ -18,9 +18,9 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const put = (id: string) => {
+const put = (id: string, thread: string | null = null) => {
   fs.mkdirSync(path.join(dir, "new"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "new", `${id}.json`), JSON.stringify({ v: 1, id, text: "x", thread: null, also_channel: false }));
+  fs.writeFileSync(path.join(dir, "new", `${id}.json`), JSON.stringify({ v: 1, id, text: "x", thread, also_channel: false }));
 };
 const ls = (folder: string) => fs.readdirSync(path.join(dir, folder));
 const build = (env: object, post: OutboxPoster = async () => ({}), alert = () => {}) => buildOutbox({ env: { ...env }, post, alert });
@@ -30,7 +30,7 @@ describe("outbox switched on", () => {
     expect([build({}), (console.log as jest.Mock).mock.calls.length]).toEqual([undefined, 0]);
     const channels = ["U0FIXTURE", "c0", `${CH},G1`].map((c) => ({ OUTBOX_DIR: dir, OUTBOX_CHANNEL: c }));
     for (const env of [{ OUTBOX_DIR: dir }, { OUTBOX_CHANNEL: CH }, { OUTBOX_DIR: "box", OUTBOX_CHANNEL: CH }, ...channels]) expect(build(env)).toBeUndefined();
-    expect(console.log).toHaveBeenCalledTimes(6);
+    expect((console.log as jest.Mock).mock.calls).toEqual(Array(6).fill(["outbox: off, OUTBOX_DIR must be a full path and OUTBOX_CHANNEL a channel id"]));
   });
 
   it("looks at the start and each 30 seconds; a stop waits for the post under way and takes no further file", async () => {
@@ -108,22 +108,22 @@ describe("outbox switched on", () => {
         await (await start(undefined, { appFactory: undefined })).shutdown(); // new is empty: no call to Slack
         expect(ls("")).toHaveLength(folders);
       }
-      put("a-red");
+      for (const [id, thread] of [["a-red", null], ["b-alone", "gone"]] as const) put(id, thread);
       const off = await start();
       expect((await ask("1700.1"))[0].text).not.toBe(REPORT_THREAD_TEXT);
       await off.shutdown();
       process.env.TELEGRAM_BOT_TOKEN = "fixture-placeholder"; // with no allowed chat the start fails
       await expect(start(async () => ({ ts: "1" }))).rejects.toThrow("TELEGRAM_ALLOWED_CHAT_IDS");
       delete process.env.TELEGRAM_BOT_TOKEN;
-      expect(ls("new")).toEqual(["a-red.json"]); // not posted: a fake app with no send given, then a failed start
+      expect(ls("new")).toEqual(["a-red.json", "b-alone.json"]); // not posted: a fake app with no send given, then a failed start
       await (await start(() => new Promise((r) => setImmediate(() => r({ ts: "1700.1" }))))).shutdown();
       expect(ls("sent")).toEqual(["a-red.json"]);
-      const handle = await start(async () => ({}));
+      const handle = await start(async () => ({ ts: "1700.3" }));
       const query = jest.spyOn(handle.knowledge, "query");
       expect(await ask("1700.1")).toEqual([{ channel: CH, thread_ts: "1700.1", text: REPORT_THREAD_TEXT }]);
       const error = jest.fn();
       const postMessage = () => Promise.reject(Object.assign(new Error("lost"), { request: "with a key" }));
-      await handlers.app_mention({ event: { text: "?", channel: CH, thread_ts: "1700.1" }, client: { chat: { postMessage } }, logger: { error } });
+      await handlers.app_mention({ event: { text: "?", channel: CH, thread_ts: "1700.3" }, client: { chat: { postMessage } }, logger: { error } });
       expect(error.mock.calls).toEqual([["SlackAdapter report-thread reply failed:", "lost"]]);
       for (const said of [await ask("1700.2"), await ask("1700.1", "C0OTHER"), await ask(undefined)]) {
         expect(said.map((m) => m.text)).not.toContain(REPORT_THREAD_TEXT);

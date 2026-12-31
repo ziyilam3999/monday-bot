@@ -14,12 +14,12 @@ With neither value the outbox is off. With only one, or a value of another shape
 
 ## What it does
 
-- It looks into `new` at the start and then each 30 seconds. A damaged slip or a stray file in `sent` keeps it off.
-- When it is sure that Slack did not post (it says no, asks to wait or cannot be reached), the file goes back to `new`
-  for the next look. After the last two this look ends.
-- When that is not sure (the answer is lost or unclear, or the bot stopped midway), the file goes to `unsure`. Look
-  in the channel: the message may be there. To post it again, put it into `new` with a new id, in the name and the field.
+- It looks into `new` at the start and then each 30 seconds. A damaged slip or a stray file (no dot name) in `sent` at the start keeps it off.
+- When Slack says no, names a time to wait, its address is not found or the connection is refused, the file goes back to
+  `new` for the next look. After a no this look goes on; after the others it ends.
+- When the answer is lost or unclear (such as `internal_error`), after another network fault, or when the bot stopped midway, the file goes to `unsure`.
+  Look in the channel: the message may be there. To post it again, put it into `new` with a new id, in the name and the field.
 - A file that breaks a rule of [outbox-format.md](outbox-format.md) goes to `refused` and is not posted.
 - The operator gets an alert, the same ways as the load alert in [telegram.md](telegram.md): for a file that goes to
   `unsure` or `refused`, and once per reason, until a post goes through, for trouble with Slack, a file or a folder.
-- A mention of the bot in the thread of a message that has a slip gets one fixed line and no search.
+- While the outbox is on, a mention of the bot in the thread of a message that has a slip gets one fixed line and no search.
