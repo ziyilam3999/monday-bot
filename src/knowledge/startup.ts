@@ -13,7 +13,10 @@ import { JiraSync, JiraFetcher, buildJiraFetcher, buildIssueFetcher } from "../j
 /** Default periodic re-sync cadence: every 6 hours. */
 export const DEFAULT_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-/** A scheduled timer handle. `clear()` cancels the periodic callback. */
+/** When reading the pages of a first load takes longer than this, the saved pages go in. */
+const FIRST_LOAD_WAIT_MS = 60_000;
+
+/** A scheduled timer handle. `clear()` cancels the callback. */
 export interface ScheduledTimer {
   clear: () => void;
 }
@@ -169,7 +172,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
   const intervalMs = resolveIntervalMs(config);
 
   const health = new SourceHealth(deps.alert ?? log, deps.now);
-  deps.knowledge.setSourceNotice(() => health.notice());
+  deps.knowledge.setSourceNotice(() => [health.notice(), pageCopy?.notice()].filter(Boolean).join(" ") || undefined);
   // A space typed by hand that is not configured does not mark the source.
   const loadSpace = (sync: ConfluenceSync, space: string) =>
     confluenceSpaces.includes(space)
@@ -212,13 +215,21 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
         pageCopy = new PageCopy({ knowledge: deps.knowledge, fetcher, logger, dir, site: siteRoot, log, now: deps.now });
       }
       for (const space of spaces) {
+        const wait = setTimeout(() => void pageCopy?.restore(space), FIRST_LOAD_WAIT_MS);
+        wait.unref();
+        timers.push({ clear: () => clearTimeout(wait) });
         initialSyncs.push(
           trackInitialSync(loadSpace(sync, space))
-            .then((res) => log(`confluence:${space} indexed ${res.pagesIndexed} pages`))
+            .then((res) => {
+              log(`confluence:${space} indexed ${res.pagesIndexed} pages`);
+              return res.pagesIndexed;
+            })
             .catch((err) => {
               if (logger.error) logger.error(`Confluence initial sync failed for ${space}`, err);
               else console.error(`Confluence initial sync failed for ${space}:`, err);
-            }),
+              return 0;
+            })
+            .then((count) => (count === 0 ? pageCopy?.restore(space) : undefined)),
         );
         timers.push(
           scheduler(() => {

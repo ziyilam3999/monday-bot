@@ -6,6 +6,9 @@ import { KnowledgeService } from "../src/knowledge/service";
 import { startKnowledgeSources } from "../src/knowledge/startup";
 
 const AT = Date.UTC(2030, 0, 2, 3, 4);
+const DAY = 86_400_000;
+const FROM = "I use saved Confluence pages from 2030-01-02 03:04 UTC.";
+const GONE = new Error("410 Gone");
 
 type Load = string[] | Error;
 type State = Record<string, Load | Promise<Load>>;
@@ -28,9 +31,10 @@ const reply = (first: unknown, second?: unknown) =>
   jest.spyOn(globalThis, "fetch").mockImplementation((async (url: string) => ({ ok: true, json: async () => (url.endsWith("/more") ? second : first) })) as unknown as typeof fetch);
 
 /** One start of the bot; each load of a space takes its current state: page ids, or an error. */
-async function start(state: State, env: Record<string, string> = {}, { inject = true } = {}) {
+async function start(state: State, env: Record<string, string> = {}, { inject = true, wait = true, from = AT } = {}) {
   const logs: string[] = [], alerts: string[] = [], ticks: Array<() => void> = [];
-  let at = AT;
+  let at = from;
+  const cutShort = { on: false };
   const knowledge = new KnowledgeService({
     generator: async (_q, chunks) => ({ answer: [...new Set(chunks.map((c) => c.source))].sort().join(), citations: [] }),
   });
@@ -45,9 +49,10 @@ async function start(state: State, env: Record<string, string> = {}, { inject = 
       ...env,
     },
     confluenceFetcher: inject ? {
-      async fetchPages(space) {
+      async fetchPages(space, onCutShort) {
         at += 1000;
         const load = await state[space];
+        if (cutShort.on) onCutShort?.();
         if (load instanceof Error) throw load;
         return load.map(page);
       },
@@ -59,8 +64,8 @@ async function start(state: State, env: Record<string, string> = {}, { inject = 
   });
   const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
   const tick = async (load: Load | Promise<Load>) => { state.DEMO = load; ticks[0](); await settle(); };
-  await sources.ready;
-  return { logs, alerts, sources, settle, tick, answer: async () => (await knowledge.query("words")).answer };
+  if (wait) await sources.ready;
+  return { cutShort, knowledge, logs, alerts, sources, settle, tick, answer: async () => (await knowledge.query("words")).answer };
 }
 
 describe("saved Confluence pages", () => {
@@ -173,5 +178,177 @@ describe("saved Confluence pages", () => {
     dir = own;
     await start({}, { MONDAY_PAGES_DIR: "" }, { inject: false });
     expect(savedIds()).toEqual(["7"]);
+  });
+
+  it.each([["a failed load", GONE], ["0 pages", []]])("a start with %s answers from the copy and says its time", async (_n, load) => {
+    await start({ DEMO: ["1", "2"] });
+    const h = await start({ DEMO: load }, {}, { from: AT + DAY });
+    const answer = await h.answer();
+    expect(answer).toContain("Note: I cannot fully read Confluence (since 2030-01-03 03:04 UTC)");
+    expect(answer).toContain(` ${FROM}\n\nconfluence:1,confluence:2`);
+    await h.tick(load);
+    expect(h.alerts).toHaveLength(1);
+    expect(savedIds()).toEqual(["1", "2"]);
+    expect(h.logs.join()).not.toMatch(/Title|secret|fixture\.example/);
+    await h.tick(["2", "3"]);
+    expect(await h.answer()).toBe("confluence:2,confluence:3");
+    expect(h.knowledge.getChunkCountForSource("confluence:2")).toBe(1);
+    expect(savedIds()).toEqual(["2", "3"]);
+    expect(h.alerts[1]).toBe("Confluence is loaded again, 2 pages.");
+  });
+
+  it("names the oldest copy of two spaces", async () => {
+    const env = { CONFLUENCE_SPACES: "DEMO,~x/y" };
+    await start({ DEMO: ["1"] });
+    await start({ DEMO: GONE, "~x/y": ["2"] }, env, { from: AT + DAY });
+    const h = await start({ DEMO: GONE, "~x/y": GONE }, env, { from: AT + 2 * DAY });
+    expect(await h.answer()).toContain(`${FROM}\n\nconfluence:1,confluence:2`);
+  });
+
+  it("pages that Confluence gave are not mixed with saved ones", async () => {
+    await start({ DEMO: ["1", "2"] });
+    let end: (load: Load) => void = () => undefined;
+    // A load by hand gives a part of the list before the first load fails.
+    const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)) };
+    const h = await start(state, {}, { wait: false });
+    state.DEMO = ["2"];
+    h.cutShort.on = true;
+    await h.sources.syncConfluence();
+    end(GONE);
+    await h.sources.ready;
+    expect(await h.answer()).toBe("confluence:2");
+    // A load by hand is good while the saved pages go in.
+    await start({ DEMO: ["1", "2"] });
+    const late: State = { DEMO: GONE };
+    const both = await start(late, {}, { wait: false });
+    const index = both.knowledge.indexConfluencePage.bind(both.knowledge);
+    const steps: string[] = [];
+    let hand: Promise<string> | undefined;
+    both.knowledge.indexConfluencePage = async (page) => {
+      late.DEMO = ["2", "3"];
+      hand ??= both.sources.syncConfluence();
+      steps.push(`in ${page.id}`);
+      await index(page);
+      steps.push(`out ${page.id}`);
+    };
+    await both.sources.ready.then(() => hand);
+    expect(steps.join()).toBe("in 1,out 1,in 2,out 2,in 2,out 2,in 3,out 3,in 1,out 1");
+    expect(await both.answer()).toBe("confluence:2,confluence:3");
+  });
+
+  it("a page that moved to another space stays as Confluence gave it", async () => {
+    const env = { CONFLUENCE_SPACES: "DEMO,OTHER" };
+    await start({ DEMO: ["1", "2"], OTHER: ["3"] }, env);
+    const h = await start({ DEMO: GONE, OTHER: ["1", "3"] }, env);
+    expect(h.logs).toContain("confluence:DEMO uses 1 saved pages from 2030-01-02 03:04 UTC");
+    expect(await h.answer()).toContain("confluence:1,confluence:2,confluence:3");
+    await h.tick(["4", "6"]);
+    expect(await h.answer()).toBe("confluence:1,confluence:3,confluence:4,confluence:6");
+    expect(await (await start({ DEMO: GONE, OTHER: ["4", "6"] }, env)).answer()).not.toContain("saved");
+    const state: State = { DEMO: GONE, OTHER: ["4"] };
+    const next = await start(state, env);
+    state.OTHER = ["3"];
+    await next.sources.syncConfluence("OTHER");
+    await next.tick(["5"]);
+    expect(await next.answer()).toBe("confluence:3,confluence:5");
+  });
+
+  it("a first load that hangs holds the copy back for 60 seconds", async () => {
+    await start({ DEMO: ["1", "2"] });
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    try {
+      let end: (load: Load) => void = () => undefined;
+      const h = await start({ DEMO: new Promise<Load>((resolve) => (end = resolve)) }, {}, { wait: false });
+      jest.advanceTimersByTime(59_999);
+      await h.settle();
+      expect(await h.answer()).not.toContain("confluence:1");
+      jest.advanceTimersByTime(1);
+      await h.settle();
+      expect(await h.answer()).toBe(`${FROM}\n\nconfluence:1,confluence:2`);
+      end(GONE);
+      await h.sources.ready;
+      expect(h.alerts).toHaveLength(1);
+      expect(h.logs.filter((l) => l.includes("uses 2 saved pages"))).toHaveLength(1);
+      // No timer is left after a stop.
+      (await start({ DEMO: new Promise<Load>(() => undefined) }, {}, { wait: false })).sources.stop();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a cut-short list leaves the saved pages in use", async () => {
+    await start({ DEMO: ["1", "2"] });
+    const h = await start({ DEMO: GONE }, {}, { from: AT - 1000 });
+    h.cutShort.on = true;
+    await h.tick(["2"]);
+    expect(await h.answer()).toBe(`${FROM}\n\nconfluence:1,confluence:2`);
+    expect(savedIds()).toEqual(["1", "2"]);
+  });
+
+  const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
+  const text = JSON.stringify(good);
+  const NOW = AT + 1000; // the clock after a first load
+  it.each<[string, string, string]>([
+    ["cut off", text.slice(0, -9), "not JSON"],
+    ["empty", "", "not JSON"],
+    ["plain text", "secret text", "not JSON"],
+    ["a zero byte", text.replace("secret", "sec\0ret"), "not JSON"],
+    ["null", "null", "another version"],
+    ["a newer version", JSON.stringify({ ...good, version: 2 }), "another version"],
+    ["another space", JSON.stringify({ ...good, spaceKey: "OTHER" }), "another space"],
+    ["another site", JSON.stringify({ ...good, site: "https://other.example.invalid" }), "another site"],
+    ["no time", JSON.stringify({ ...good, readAt: "x" }), "broken"],
+    ["a time to come", JSON.stringify({ ...good, readAt: NOW + 1 }), "broken"],
+    ["pages not a list", JSON.stringify({ ...good, pages: { length: 1 } }), "broken"],
+    ["no pages", JSON.stringify({ ...good, pages: [] }), "broken"],
+    ["a null page", JSON.stringify({ ...good, pages: [page("1"), null] }), "broken"],
+    ["an id that is no text", JSON.stringify({ ...good, pages: [{ ...page("1"), id: 1 }] }), "broken"],
+    ["no title", JSON.stringify({ ...good, pages: [{ id: "1", body: "b" }] }), "broken"],
+    ["no body", JSON.stringify({ ...good, pages: [{ id: "1", title: "t" }] }), "broken"],
+    ["1 ms over 30 days", JSON.stringify({ ...good, readAt: NOW - 30 * DAY - 1 }), "older than 30 days"],
+  ])("ignores a file: %s", async (_name, content, why) => {
+    fs.mkdirSync(dir, { mode: 0o700 });
+    fs.writeFileSync(file(), content, { mode: 0o600 });
+    const h = await start({ DEMO: GONE });
+    expect(h.logs.filter((l) => l.includes("saved pages"))).toEqual([`confluence:DEMO saved pages ignored (${why})`]);
+    expect(await h.answer()).toContain("My first knowledge sync didn't complete");
+    expect(fs.readFileSync(file(), "utf8")).toBe(content);
+  });
+
+  it("takes a copy of 30 days, also with a page that cannot be indexed; no file gives no log line", async () => {
+    fs.mkdirSync(dir, { mode: 0o700 });
+    expect((await start({ DEMO: GONE })).logs.join()).not.toContain("saved pages");
+    fs.writeFileSync(file(), `${JSON.stringify({ ...good, pages: [page(""), page("1")] })}\r\n`, { mode: 0o600 });
+    const h = await start({ DEMO: GONE }, {}, { from: AT + 30 * DAY - 1000 });
+    expect(await h.answer()).toContain(`${FROM}\n\nconfluence:1`);
+    await h.tick(["2"]);
+    expect(await h.answer()).toBe("confluence:2");
+  });
+
+  it("ignores a link, a folder, a file open to others and one it may not read", async () => {
+    await start({ DEMO: ["1"] });
+    const ignored = async (why: string) =>
+      expect((await start({ DEMO: GONE })).logs.filter((l) => l.includes("saved pages"))).toEqual([`confluence:DEMO saved pages ignored (${why})`]);
+    for (const [mode, why] of [[0o640, "open to other users"], [0o604, "open to other users"], [0o200, "EACCES"]] as const) {
+      fs.chmodSync(file(), mode);
+      await ignored(why);
+    }
+    fs.chmodSync(file(), 0o600);
+    fs.renameSync(file(), path.join(home, "kept"));
+    fs.symlinkSync(path.join(home, "kept"), file());
+    await ignored("not a plain file");
+    fs.unlinkSync(file());
+    fs.mkdirSync(file());
+    await ignored("not a plain file");
+  });
+
+  it("a page in two copies is in the index once, and stays while one of the copies is in use", async () => {
+    const env = { CONFLUENCE_SPACES: "DEMO,OTHER" };
+    await start({ DEMO: ["1"], OTHER: ["1"] }, env);
+    const h = await start({ DEMO: GONE, OTHER: GONE }, env);
+    expect(h.knowledge.getChunkCountForSource("confluence:1")).toBe(1);
+    await h.tick(["2"]);
+    expect(await h.answer()).toContain(`${FROM}\n\nconfluence:1,confluence:2`);
   });
 });
