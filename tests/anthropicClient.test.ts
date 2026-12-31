@@ -41,7 +41,7 @@ describe("anthropicClient.getClient", () => {
   beforeEach(() => {
     resetClient();
     delete process.env.ANTHROPIC_API_KEY;
-    // A sign-in in each place one was, or could be, read from.
+    // Made-up sign-ins in the env, the file and the Keychain.
     process.env.ANTHROPIC_AUTH_TOKEN = "made-up-env-token";
     currentHome = mkdtempSync(join(tmpdir(), "monday-ac06-"));
     mkdirSync(join(currentHome, ".claude"));
@@ -72,6 +72,7 @@ describe("anthropicClient.getClient", () => {
     expect(headers.get("x-api-key")).toBe("made-up-key");
     expect(headers.get("authorization")).toBeNull();
     expect(llmAuthMode()).toBe("api-key");
+    expect(getClient().apiKey).toBe("made-up-key"); // Headers cuts outer blanks by itself
   });
 
   test.each([undefined, "", "  "])("with API key %j there is no client, whatever sign-in is stored", (key) => {

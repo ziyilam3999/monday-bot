@@ -28,7 +28,7 @@ function apiKeyFromEnv(): string {
   return process.env.ANTHROPIC_API_KEY?.trim() ?? "";
 }
 
-/** How getClient signs a call. A name only, safe to log. */
+/** Whether ANTHROPIC_API_KEY is set. A name only, safe to log. */
 export function llmAuthMode(): "api-key" | "none" {
   return apiKeyFromEnv() ? "api-key" : "none";
 }
