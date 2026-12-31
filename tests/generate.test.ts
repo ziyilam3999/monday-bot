@@ -79,7 +79,7 @@ describe("generateAnswer", () => {
     // stub records it for introspection. Sonnet 5.6 rejects non-default
     // sampling, so determinism now rests on prompt wording: NO sampling
     // parameter of any kind may be sent, and the model id must be the
-    // modelConfig default.
+    // modelConfig default, or ANTHROPIC_MODEL when it is set.
     const AnthropicStub = require("@anthropic-ai/sdk");
     AnthropicStub.__resetLastRequest();
     const chunks: Chunk[] = [

@@ -52,7 +52,7 @@ const HAIKU_5_5_PRICING = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
  */
 const LEGACY_PRICING = { inputPerMTok: 1.0, outputPerMTok: 5.0 };
 
-/** Rate card for a REQUESTED model id: the default's card, or a Haiku card for a Haiku override. */
+/** Rate card for a REQUESTED model id: Haiku 4.x and 5.5 have their own; any other id gets the default's. */
 export function pricingForModel(modelId: string): {
   inputPerMTok: number;
   outputPerMTok: number;

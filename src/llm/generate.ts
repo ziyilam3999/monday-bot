@@ -7,9 +7,9 @@ import { BOT_NAME_TOKENS, GREETING_LEXICON } from "../telegram/helpGate";
 
 // #3136 fix 1: the model's DEFAULT (unset-effort) thinking budget spends tokens
 // BEFORE the text block, so the old 1024 cap truncated real-size how-to replies
-// (review probe: 2/3 runs stopped at max_tokens). 8192 leaves room for default
-// thinking plus the 50-400-word answer target; at $10/MTok output the worst
-// case is $0.082 per reply.
+// (review probe on Haiku 5.5: 2/3 runs stopped at max_tokens). 8192 leaves room
+// for default thinking plus the 50-400-word answer target; at $10/MTok the output
+// costs at most $0.082 per call, and a backstop retry is a second call.
 const MAX_TOKENS = 8192;
 
 export const SYSTEM_PROMPT =

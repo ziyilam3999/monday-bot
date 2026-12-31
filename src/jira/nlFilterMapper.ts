@@ -7,7 +7,7 @@
  * vocabulary, as JSON matching `StructuredFilter`. The PURE `buildJqlFromFilter`
  * then turns that filter into the JQL string — no LLM in the builder.
  *
- * Classification-shape → the default model of `src/llm/modelConfig.ts`,
+ * Classification-shape → the model `resolveModel()` gives (`src/llm/modelConfig.ts`),
  * classifier reasoning effort (CLASSIFIER_EFFORT) and NO sampling parameter
  * (mirrors `src/llm/generate.ts`).
  *
@@ -27,7 +27,7 @@ import { CLASSIFIER_EFFORT, resolveModel } from "../llm/modelConfig";
 import { categorizeDefect } from "../triage/categorizeDefect";
 import { LabelVocab, StructuredFilter } from "./jqlFromFilter";
 
-// 8192: medium effort thinks BEFORE the text block; a low cap cuts the JSON off
+// 8192: medium effort can think BEFORE the text block; a low cap can cut the JSON off
 const MAX_TOKENS = 8192;
 
 /** The injectable message-creating call (production wraps `getClient()`). */
@@ -251,7 +251,6 @@ function defaultCreateMessage(): MessagesCreate {
  * the (injected or default) LLM client and parses its JSON defensively.
  */
 export function buildLlmFilterMapper(deps: LlmFilterMapperDeps = {}): NlFilterMapper {
-  const model = deps.model ?? resolveModel();
   return {
     async map(question: string, vocab: LabelVocab): Promise<StructuredFilter> {
       // Test mode short-circuits to the shared deterministic extraction (no client).
@@ -260,7 +259,7 @@ export function buildLlmFilterMapper(deps: LlmFilterMapperDeps = {}): NlFilterMa
       let filter: StructuredFilter;
       try {
         const response = await create({
-          model,
+          model: deps.model ?? resolveModel(), // read per call
           max_tokens: MAX_TOKENS,
           output_config: { effort: CLASSIFIER_EFFORT },
           system: buildSystemPrompt(vocab),
