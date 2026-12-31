@@ -178,10 +178,10 @@ describe("adfToText (ADF → plaintext)", () => {
   const node = (type: string, ...content: unknown[]) => ({ type, content });
   const p = (t: string) => node("paragraph", text(t));
 
-  it("ends each block and hard break with one line end", () => {
+  it("puts a line end after blocks and hard breaks, with no blank line between", () => {
     const doc = node(
       "doc",
-      node("heading", text("Steps")),
+      node("heading", text(" Steps ")),
       node("paragraph", text("Open it."), { type: "mention", attrs: {} }),
       node("paragraph"),
       { type: "rule" },
@@ -189,11 +189,11 @@ describe("adfToText (ADF → plaintext)", () => {
       node("bulletList", node("listItem", p("one"), node("orderedList", node("listItem", p("two"))))),
       node("taskList", node("taskItem", text("three")), node("taskItem", text("four"))),
       node("table", node("tableRow", node("tableHeader", p("Field")), node("tableCell", p("Value")))),
-      node("codeBlock", text("a =\t1\n\n\nb = 2")),
+      node("codeBlock", text("a =\t1\n\n\n\u00a0b = 2")),
       p("Done."),
     );
     expect(adfToText(doc)).toBe(
-      "Steps\nOpen it.\nPress Save.\nWait.\none\ntwo\nthree\nfour\nField\nValue\na = 1\nb = 2\nDone.",
+      "Steps\nOpen it.\nPress Save.\nWait.\none\ntwo\nthree\nfour\nField\nValue\na = 1\n\u00a0b = 2\nDone.",
     );
   });
 

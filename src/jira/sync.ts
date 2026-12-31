@@ -108,7 +108,6 @@ export interface JiraSyncResult {
  * node without text (mention, emoji, link card) leaves a space. Excess
  * whitespace is collapsed and the result trimmed.
  */
-
 export function adfToText(node: unknown): string {
   return collapse(walkAdf(node));
 }

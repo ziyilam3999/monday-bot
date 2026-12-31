@@ -32,7 +32,7 @@ const NO_DOCUMENTS_ANSWER =
  * issue's chunks first (or live-fetches exactly that issue when unindexed).
  * Bounds: at most MAX_NAMED_KEYS distinct keys resolved per question;
  * <= MAX_CHUNKS_PER_NAMED_SOURCE chunks per named source (its first two
- * passages and its last two, so long text does not hide the last comment);
+ * passages and its last two, so long text hides less of the last comment);
  * the named chunks DISPLACE the vector tail (total context
  * stays topK — they never grow it); each live fetch is time-boxed
  * (LIVE_FETCH_TIMEOUT_MS) and the whole live leg of one question carries a

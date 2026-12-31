@@ -161,6 +161,8 @@ test("a named ticket gives its first two passages and its last two, live or inde
   expect(all[all.length - 1]).toContain("Fixed by a null check.");
   expect(live).toEqual([...all.slice(0, 2), ...all.slice(-2)]);
   expect(await ask()).toEqual(live);
+  const small = ticket("DEMO-1", { description: long("Part") });
+  expect(await (await bot(site(() => reply(FIELDS), { issues: [small] }).fetchImpl)).ask()).toHaveLength(3);
 });
 
 test("the field list read has a time limit: 2 s for one ticket, 15 s for a load", async () => {
