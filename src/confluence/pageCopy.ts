@@ -122,7 +122,7 @@ export class PageCopy {
     return `I use saved Confluence pages from ${stamp(oldest)}.`;
   }
 
-  /** True when Confluence gave the page, in any configured space: it can have moved. */
+  /** True when the page is among those Confluence gave last, for any configured space: it can have moved. */
   private isGiven(id: string): boolean {
     return [...this.fetched.values()].some((ids) => ids.has(id));
   }
