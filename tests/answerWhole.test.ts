@@ -74,12 +74,14 @@ const META = { status: "Ready for test", assignee: "Pat Placeholder", resolution
 const NOTE = " — Status: Ready for test · Assignee: shown to the user only · Resolution: Unresolved " +
   "(live, fetched from Jira just now). The user already sees this line.\n\n";
 
-/** DEMO-1 is indexed; other keys come from the live fetch. */
-async function ask(meta?: typeof META) {
-  const indexed = { id: "a", text: "indexed body", source: "jira:DEMO-1" };
-  const index = { size: () => 1, getChunksBySource: (s: string) => (s === indexed.source ? [indexed] : []) };
-  const issue = { summary: "", descriptionText: "live body", commentTexts: [], meta };
-  const issueFetcher = { fetchIssue: async (key: string) => ({ key, ...issue }) };
+/** DEMO-1's text is indexed, DEMO-2's is fetched live; `meta`, when given, comes live for both.
+ * A null `meta` stands for a fetch that finds no issue. */
+async function ask(meta?: object | null) {
+  const passage = (text: string) => ({ id: text, text, source: "jira:DEMO-1" });
+  const indexed = [passage("indexed body"), passage("second passage")];
+  const index = { size: () => 2, getChunksBySource: (s: string) => (s === "jira:DEMO-1" ? indexed : []) };
+  const issue = { summary: "", descriptionText: "live body", commentTexts: [], meta: meta as typeof META };
+  const issueFetcher = { fetchIssue: async (key: string) => (meta === null ? null : { key, ...issue }) };
   const issueLookup = { projectKeys: ["DEMO"], issueFetcher };
   const service = new KnowledgeService({ index: index as never, issueLookup });
   jest.spyOn(service, "retrieve").mockResolvedValue([]);
@@ -94,18 +96,28 @@ describe("the model is told the live state", () => {
     delete process.env.MONDAY_TEST_MODE;
   });
 
-  it.each([["fetched", META, NOTE], ["control: not fetched", undefined, ""]])("%s", async (_name, meta, note) => {
+  it.each([["state fetched", META, NOTE], ["control: no state fetched", undefined, ""]])("%s", async (_name, meta, note) => {
     const { answer, prompt } = await ask(meta);
     expect(prompt).toContain(
-      `[1] (source: jira:DEMO-1)\n${note && "DEMO-1" + note}indexed body\n\n` +
+      `[1] (source: jira:DEMO-1)\n${note && "DEMO-1" + note}indexed body\n\n[1] (source: jira:DEMO-1)\nsecond passage\n\n` +
         `[2] (source: jira:DEMO-2)\n${note && "DEMO-2" + note}DEMO-2\n\nlive body\n\n`,
     );
     expect(prompt).not.toContain("Placeholder");
     expect(answer.split("Assignee: Pat Placeholder").length).toBe(meta ? 3 : 1);
   });
 
+  it("control: a fetch that finds no issue leaves the prompt without a state", async () => {
+    const { prompt } = await ask(null);
+    expect(prompt).toContain("[1] (source: jira:DEMO-1)\nindexed body\n\n[1] (source: jira:DEMO-1)\nsecond passage\n\n");
+    expect(prompt).not.toMatch(/Status:|already sees/);
+  });
+
+  it("a ticket with no assignee reads Unassigned", async () => {
+    expect((await ask({ ...META, assignee: null })).prompt).toContain("· Assignee: Unassigned ·");
+  });
+
   it("control: an offline answer does not hold the note", async () => {
     process.env.MONDAY_TEST_MODE = "1";
-    expect((await ask(META)).answer).toMatch(/just now\)\. indexed body DEMO-2\n\nlive body \[1\]$/);
+    expect((await ask(META)).answer).toMatch(/just now\)\. indexed body second passage \[1\]$/);
   });
 });

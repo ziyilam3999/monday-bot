@@ -1,7 +1,7 @@
 /**
  * Centralised query → Slack-payload handler used by both the `app_mention` and
  * `/ask` paths. Wraps the knowledge service `query()` call in a single
- * try/catch and returns a Slack-postable payload (`{ text, blocks? }`) in
+ * try/catch and returns a payload (`{ text, blocks? }`, plus `fullText` on success) in
  * either case.
  *
  * Why this exists (US-10): when the LLM, vector index, or embeddings backend
@@ -36,7 +36,7 @@ export interface QueryService {
 export interface QueryHandlerResult {
   text: string;
   blocks?: SlackBlock[];
-  /** The answer uncut (`text` is Slack's short notice); the error fallback has only `text`. */
+  /** The answer uncut (`text` is cut at 1,000 signs); the error fallback has only `text`. */
   fullText?: string;
 }
 

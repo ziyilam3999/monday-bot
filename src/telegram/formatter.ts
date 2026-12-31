@@ -1,7 +1,7 @@
 /**
  * #3277 — pure formatters for the Telegram reply path. Reuses the Slack query
- * handler's payload (`{ text, blocks? }`) — `text` is the handler's answer
- * fallback field, citation context blocks carry `*[n]* source — heading` lines.
+ * handler's payload (`{ text, blocks?, fullText? }`): the body is `fullText`, or
+ * `text` without it; citation context blocks carry `*[n]* source — heading` lines.
  */
 import { QueryHandlerResult } from "../slack/queryHandler";
 
@@ -57,7 +57,7 @@ export function renderTelegramReply(payload: QueryHandlerResult): string {
 /**
  * Split `text` into parts each ≤ `limit` chars (default 4096 — Telegram's
  * message ceiling). Prefers the last newline before the limit; hard-slices
- * when no newline (or only blank text before it) exists. The concatenation of the parts always preserves the
+ * when there is none, or only blank text before it. The parts joined preserve the
  * input byte-for-byte (the newline a part splits on is kept in that part).
  */
 export function splitMessage(text: string, limit: number = DEFAULT_MESSAGE_LIMIT): string[] {
@@ -66,7 +66,7 @@ export function splitMessage(text: string, limit: number = DEFAULT_MESSAGE_LIMIT
   while (rest.length > limit) {
     const window = rest.slice(0, limit);
     const newline = window.lastIndexOf("\n");
-    // Keep the newline in the part. No blank part and no half of a two-unit sign:
+    // Keep the newline in the part. Avoid a blank part and half of a two-unit sign:
     // Telegram refuses such a text, and the rest of the answer would be lost.
     let cut = window.slice(0, newline + 1).trim() ? newline + 1 : limit;
     if (cut > 1 && rest.codePointAt(cut - 1)! > 0xffff) cut -= 1;

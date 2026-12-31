@@ -352,8 +352,8 @@ export class KnowledgeService {
     const factsLines: string[] = [];
     const metaFailLines: string[] = [];
     const legStart = this.now();
-    // The model reads the live state too, without the assignee's name, so it does
-    // not call the state missing.
+    // A live state that was fetched goes to the model too (the assignee's name left
+    // out), so it has no cause to call the state missing.
     const tellModel = (key: string, meta: IssueMeta | undefined): void => {
       const assignee = meta?.assignee && "shown to the user only";
       const state = renderIssueFactsLine(key, meta && { ...meta, assignee });
