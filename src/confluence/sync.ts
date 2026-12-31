@@ -17,7 +17,7 @@ export interface ConfluencePage extends ConfluencePageInput {
 }
 
 /**
- * Lowest-common-denominator fetcher signature. Returns the pages of one space.
+ * Lowest-common-denominator fetcher signature. Returns pages of one space.
  * Real impl strips HTML from `body.storage.value` before yielding
  * `ConfluencePage`s.
  */
@@ -43,10 +43,10 @@ export interface ConfluenceClientConfig {
   email: string;
   apiToken: string;
   /**
-   * Page-fetch size for the `&limit=` query param. Default 100.
+   * Page-fetch size for the `limit=` query param. Default 100.
    *
    * NOTE (#1189): this controls only the per-request page SIZE. The Atlassian
-   * v2 REST API takes a `limit` of 1 to 250 and paginates further results
+   * v2 REST API caps `limit` and paginates further results
    * via `_links.next` cursors. The fetcher now FOLLOWS those cursors to
    * exhaustion (see `fetchPages`), so a space with more results than one page is
    * fully retrieved regardless of the `limit` value — `pageLimit` just tunes how
@@ -66,7 +66,8 @@ export const MAX_PAGES = 1000;
 /**
  * Build a `ConfluenceFetcher` backed by the Atlassian v2 REST API, with Basic
  * auth (email + API token). Looks up the space id by key, then lists that
- * space's pages. Keeps current pages and strips their HTML to plain text.
+ * space's pages. Leaves out a page whose status is a string other than
+ * `current` and strips the HTML of the rest to plain text.
  *
  * Exposed so the scheduler / CLI can wire production usage in one line.
  */
@@ -103,15 +104,15 @@ export function buildConfluenceFetcher(
         `${base}/wiki/api/v2/spaces?keys=${encodeURIComponent(spaceKey)}`,
         spaceKey,
       );
-      // Match the key too: an ignored filter would put another space first.
+      // Match the key too: an ignored filter could put another space first.
       const spaceId = (Array.isArray(spaces.results) ? spaces.results : []).find(
         (s) => String(s?.key).toLowerCase() === spaceKey.toLowerCase(),
       )?.id;
       if (!spaceId) {
-        throw new Error(`Confluence: no space found for spaceKey=${spaceKey}`);
+        throw new Error(`Confluence: no space id found for spaceKey=${spaceKey}`);
       }
       const out: ConfluencePage[] = [];
-      // Cursor pagination: the first request is the space's page list; each
+      // Cursor pagination: the first list request is the space's page list; a non-final
       // response carries `_links.next` (a path) pointing at the following page.
       // We follow it to exhaustion, mirroring the Jira `nextPageToken` loop.
       let url: string | undefined =

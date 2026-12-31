@@ -353,7 +353,7 @@ describe("buildConfluenceFetcher (HTTP wiring)", () => {
     await expect(fetcher.fetchPages("DEMO")).rejects.toThrow(/401/);
   });
 
-  it("throws on non-2xx from the page list (no partial result)", async () => {
+  it("throws on non-2xx from the page list", async () => {
     const fetchImpl = fetchInOrder(spaceReply, { ok: false, status: 500, statusText: "Server Error" });
     const fetcher = buildConfluenceFetcher({ baseUrl: SITE, email: "a@b.c", apiToken: "tok" }, fetchImpl);
     await expect(fetcher.fetchPages("DEMO")).rejects.toThrow(/500/);
@@ -386,7 +386,7 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
 
   it("AC-3: follows _links.next across N=3 pages, restores /wiki prefix, stops on terminal page", async () => {
     // 3 chained pages. Pages 1 and 2 carry `_links.next` (page 1's omits the
-    // `/wiki` context prefix — the exact real-API shape); the final page has no
+    // `/wiki` context prefix); the final page has no
     // next link (clean terminal). baseUrl WITHOUT a trailing slash.
     const responses = [
       // page 1 → next omits /wiki (must be restored)
@@ -446,7 +446,7 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
   });
 
   it("AC-4: MAX_PAGES guard terminates a perpetual non-empty cursor at exactly MAX_PAGES", async () => {
-    // Every response has NON-EMPTY results (so the empty-page guard cannot fire)
+    // Every page-list response has NON-EMPTY results (so the empty-page guard cannot fire)
     // and ALWAYS carries a next link (cursor never terminates). Only MAX_PAGES
     // can stop the loop.
     let n = 0;
@@ -466,11 +466,11 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
     const pages = await fetcher.fetchPages("DEMO");
 
     const mock = fetchImpl as unknown as jest.Mock;
-    // Loops far past the single first fetch, and stops at EXACTLY the cap.
+    // Loops far past the first page-list fetch, and stops at EXACTLY the cap plus the space lookup.
     expect(mock.mock.calls.length).toBeGreaterThan(1);
     expect(mock).toHaveBeenCalledTimes(MAX_PAGES + 1);
     expect(MAX_PAGES).toBe(1000);
-    // Completed (returned) rather than hung; accumulated one page per fetch.
+    // Completed (returned) rather than hung; accumulated one page per page-list fetch.
     expect(pages).toHaveLength(MAX_PAGES);
   });
 
@@ -570,7 +570,7 @@ describe("buildConfluenceFetcher v2 space and page list", () => {
   const page = (id: string, status: string) => ({ id, title: id, status, body: { storage: { value: id } } });
   const NEXT = "/wiki/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=abc";
 
-  // The old address answers 410, as the live site does.
+  // Any other address, the old one included, answers 410.
   function fakeSite(first: unknown[], second: unknown[]) {
     return jest.fn(async (url: string) => {
       if (url === `${SITE}/wiki/api/v2/spaces?keys=demo`) return spaceReply;
@@ -595,7 +595,7 @@ describe("buildConfluenceFetcher v2 space and page list", () => {
     expect(pages.map((p) => p.id)).toEqual(["13"]);
   });
 
-  it("keeps a page whose reply has no status", async () => {
+  it("keeps a page that has no status", async () => {
     const fetchImpl = fetchInOrder(spaceReply, reply({ results: [{ id: "15" }] }));
     const pages = await buildConfluenceFetcher(config, fetchImpl).fetchPages("DEMO");
     expect(pages.map((p) => p.id)).toEqual(["15"]);
@@ -613,7 +613,7 @@ describe("buildConfluenceFetcher v2 space and page list", () => {
     async (body) => {
       const fetchImpl = jest.fn(async () => reply(body)) as unknown as typeof fetch;
       await expect(buildConfluenceFetcher(config, fetchImpl).fetchPages("NO&PE")).rejects.toThrow(
-        /no space found for spaceKey=NO&PE/,
+        /no space id found for spaceKey=NO&PE/,
       );
       expect((fetchImpl as unknown as jest.Mock).mock.calls.map((c) => c[0])).toEqual([
         `${SITE}/wiki/api/v2/spaces?keys=NO%26PE`,
@@ -629,7 +629,7 @@ describe("buildConfluenceFetcher v2 space and page list", () => {
 });
 
 describe("closed Confluence address", () => {
-  // The v1 content address answers 410; its /search form still works.
+  // Keeps the old v1 content address out; its /search form is allowed.
   const CLOSED = /rest\/api\/content(?!\/search)/;
 
   function files(dir: string): string[] {
