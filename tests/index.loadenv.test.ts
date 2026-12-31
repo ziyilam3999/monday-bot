@@ -20,7 +20,7 @@
  *      on stderr at startup and is ignored.
  */
 
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,5 +121,35 @@ describe("#1165 — CLI entry loads .env via process.loadEnvFile()", () => {
     // fell back to the shell-passed tokens → ready-log + clean exit.
     expect(result).toContain(READY_LOG);
     expect(result.match(/^llm-auth: .*$/gm)).toEqual(["llm-auth: none"]);
+  });
+
+  it("(c) an unhandled rejection is logged without the rest of the object", () => {
+    const dir = mkTempDir("crash");
+    writeFileSync(join(dir, "config.yaml"), "indexPath: ./tmp/index\n", "utf8");
+    writeFileSync(
+      join(dir, "reject.js"),
+      `const err = Object.assign(new Error("made-up failure"), {
+         code: "made_up_code",
+         original: { config: { headers: { Authorization: "Bearer planted-made-up-key" } } },
+       });
+       process.nextTick(() => Promise.reject(err));`,
+      "utf8",
+    );
+
+    const result = spawnSync(process.execPath, ["-r", "./reject.js", DIST_ENTRY], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        SLACK_BOT_TOKEN: "xoxb-stub-1165",
+        SLACK_APP_TOKEN: "xapp-stub-1165",
+        MONDAY_TEST_MODE: "1",
+      },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/^Monday: crashed: made-up failure code=made_up_code\n\s+at /m);
+    expect(result.stdout + result.stderr).not.toContain("planted-made-up-key");
   });
 });

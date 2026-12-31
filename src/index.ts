@@ -16,6 +16,7 @@ import { JiraFetcher } from "./jira/sync";
 import { SlackAdapter, AppFactory } from "./slack/adapter";
 import { resolveModel } from "./llm/modelConfig";
 import { llmAuthMode } from "./llm/anthropicClient";
+import { crashText } from "./errorText";
 import { AdminService } from "./slack/commands";
 import { TelegramAdapter } from "./telegram/adapter";
 import { HttpTelegramTransport, TelegramTransport } from "./telegram/transport";
@@ -392,6 +393,11 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
 }
 
 if (require.main === module) {
+  // An uncaught error or rejection is logged the same way, with its stack.
+  process.on("uncaughtException", (err) => {
+    console.error(`Monday: crashed: ${crashText(err)}`);
+    process.exit(1);
+  });
   // Layer 2 (#1348): announce the running build + warn loudly if it's stale,
   // on the headless launchd entrypoint (and any `node dist/index.js` run).
   logBuildStamp();
