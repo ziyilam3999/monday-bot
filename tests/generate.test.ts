@@ -76,7 +76,7 @@ describe("generateAnswer", () => {
 
   test("sends no sampling parameter and the resolved default model (determinism wiring, #1195/#3136)", async () => {
     // The request object never escapes generateAnswer's return value, so the
-    // stub records it for introspection. Haiku 5.5 rejects non-default
+    // stub records it for introspection. Sonnet 5.6 rejects non-default
     // sampling, so determinism now rests on prompt wording: NO sampling
     // parameter of any kind may be sent, and the model id must be the
     // modelConfig default.
@@ -91,7 +91,13 @@ describe("generateAnswer", () => {
     expect(req.temperature).toBeUndefined();
     expect(req.top_p).toBeUndefined();
     expect(req.top_k).toBeUndefined();
-    expect(req.model).toBe("claude-haiku-5-5");
+    expect(req.model).toBe("claude-sonnet-5-6");
+    expect(req.max_tokens).toBe(8192);
+    // As from a .env that is loaded after the imports.
+    process.env.ANTHROPIC_MODEL = "made-up-model";
+    await generateAnswer("How many days of leave?", chunks);
+    delete process.env.ANTHROPIC_MODEL;
+    expect(AnthropicStub.__getLastRequest().model).toBe("made-up-model");
   });
 
   test("stub-provided answer carries a [1] citation marker", async () => {

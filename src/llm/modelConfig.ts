@@ -8,8 +8,8 @@
  * unchanged: env wins, else the default below.
  */
 
-/** Default model: Claude Haiku 5.5 (1M context, standard rate card). */
-export const DEFAULT_MODEL = "claude-haiku-5-5";
+/** Default model: Claude Sonnet 5.6 (1M context, standard rate card). */
+export const DEFAULT_MODEL = "claude-sonnet-5-6";
 
 /**
  * Reasoning effort for the classifier routes (feature/flow matcher, NL filter
@@ -31,12 +31,19 @@ export function resolveModel(): string {
 }
 
 /**
- * Standard-rate card, Claude Haiku 5.5, prompts up to 100K tokens (every
- * monday-bot prompt is far below that — the eval budgets ~2K input tokens per
- * defect): $0.10/MTok input, $0.50/MTok output, no-cache upper bound.
+ * Standard-rate card, Claude Sonnet 5.6, no-cache upper bound: $2/MTok input,
+ * $10/MTok output (a cache read is $0.10/MTok; the bot sets no cache).
+ * Source: platform.claude.com/docs/en/about-claude/pricing, fetched 2026-12-31.
+ */
+export const PRICING = { inputPerMTok: 2, outputPerMTok: 10 };
+
+/**
+ * Claude Haiku 5.5 card for an override, prompts up to 100K tokens (the eval
+ * budgets ~2K input tokens per defect): $0.10/MTok input, $0.50/MTok output,
+ * no-cache upper bound.
  * Source: platform.claude.com/docs/en/about-claude/pricing, fetched 2026-10-15.
  */
-export const PRICING = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
+const HAIKU_5_5_PRICING = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
 
 /**
  * Legacy Haiku 4.5 card ($1/$5 per MTok, same source's legacy table) — kept
@@ -45,10 +52,11 @@ export const PRICING = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
  */
 const LEGACY_PRICING = { inputPerMTok: 1.0, outputPerMTok: 5.0 };
 
-/** Rate card for a REQUESTED model id: the 5.5 card, or legacy for a 4.x override. */
+/** Rate card for a REQUESTED model id: the default's card, or a Haiku card for a Haiku override. */
 export function pricingForModel(modelId: string): {
   inputPerMTok: number;
   outputPerMTok: number;
 } {
-  return modelId.startsWith("claude-haiku-4") ? LEGACY_PRICING : PRICING;
+  if (modelId.startsWith("claude-haiku-4")) return LEGACY_PRICING;
+  return modelId === "claude-haiku-5-5" ? HAIKU_5_5_PRICING : PRICING;
 }
