@@ -60,13 +60,13 @@ TELEGRAM_ALLOWED_CHAT_IDS=123456789
   comes back — also when that is hours later (Telegram holds them for a
   limited time). This differs from the boot drain at start-up, which
   discards the queued backlog.
-- **Load alert:** when a configured Confluence space or Jira project cannot be
-  loaded or gives nothing, and when that source is back, Monday sends one
-  message to the first private chat in `TELEGRAM_ALLOWED_CHAT_IDS`, and to
-  `ALERT_SLACK_USER_ID` when that is set to a Slack member id. With neither way
-  on it is a log line only. A fault that began before a restart and still lasts
-  is reported once more after it. While a source is down, answers from the
-  documents start with a note that says so.
+- **Load alert:** when Confluence or Jira goes down (a configured space or
+  project cannot be loaded or gives nothing), and when that source is back,
+  Monday sends one message to the first private chat in
+  `TELEGRAM_ALLOWED_CHAT_IDS`, and to `ALERT_SLACK_USER_ID` when that is set to
+  a Slack member id. With neither way on it is a log line only. A fault that
+  began before a restart and still lasts is reported once more after it. While a
+  source is down, answers from the documents start with a note that says so.
 
 ## 5. The ask log (2-week measure)
 
