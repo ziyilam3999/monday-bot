@@ -1,5 +1,5 @@
 /**
- * The bug fields of a ticket (rich text fields found by name), in the indexed
+ * The bug fields of a ticket (fields found by name), in the indexed
  * copy and in the live fetch. Made-up site, keys and names; a fake fetch.
  */
 import { VectorIndex } from "../src/index/vectorIndex";
@@ -14,20 +14,17 @@ const doc = (text: string): unknown => ({
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
 const long = (what: string) =>
-  doc(Array.from({ length: 120 }, (_, i) => `${what} ${i} of the page is fine.`).join(" "));
+  doc(Array.from({ length: 58 }, (_, i) => `${what} ${i} of the page is fine.`).join(" "));
 
-/** Names in mixed case, out of order, two with one name, and entries to pass over. */
+/** Names in mixed case, out of order, two for one wanted name, and entries to pass over. */
 const FIELDS: unknown[] = [
-  null,
-  { id: 7, name: "Expected Result" },
-  { id: "customfield_9" },
-  { id: "customfield_1", name: "Actual Results" },
-  { id: "customfield_2", name: "EXPECTED RESULT " },
-  { id: "customfield_3", name: "Steps To Reproduce" },
-  { id: "customfield_4", name: "Actual result" },
-  { id: "customfield_5", name: "Expected Results Summary" },
-  { id: "customfield_6", name: "Old steps to reproduce" },
-  { id: "customfield_7", name: "Expected results" },
+  null, { id: 7, name: "Expected Result" }, { id: "customfield_9" },
+  { id: "customfield_1", name: "Actual Results" }, { id: "customfield_2", name: "EXPECTED RESULT " },
+  { id: "customfield_3", name: "Steps To Reproduce" }, { id: "customfield_4", name: "Actual result" },
+  { id: "customfield_5", name: "Expected Results Summary" }, { id: "customfield_10", name: "Old expected result" },
+  { id: "customfield_6", name: "Old steps to reproduce" }, { id: "customfield_11", name: "Steps to reproduce notes" },
+  { id: "customfield_12", name: "Actual results summary" }, { id: "customfield_13", name: "Old actual result" },
+  { id: "customfield_14", name: "Steps needed to reproduce" }, { id: "customfield_7", name: "Expected results" },
 ];
 const IDS = "customfield_3,customfield_2,customfield_7,customfield_1,customfield_4";
 
@@ -40,14 +37,13 @@ const ticket = (key: string, extra: Record<string, unknown> = {}) => ({
     customfield_1: doc("Nothing happens."),
     customfield_2: doc("The form is saved."),
     customfield_3: doc("Open the form and press Save."),
-    customfield_4: { value: "High" }, // a bug field name, not a text field
+    customfield_4: { value: "High" }, // a bug field by name, but no text in it
     ...extra,
   },
 });
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body });
 
-/** A site: `fields()` answers the field list, `pages` answer the searches in turn. */
 function site(fields: () => unknown, ...pages: unknown[]) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   let at = 0;
@@ -73,7 +69,6 @@ async function bot(fetchImpl: typeof fetch) {
   });
   await knowledge.indexChunks([{ text: "another page", source: "confluence:1" }]);
   const sync = new jira.JiraSync({ knowledge, fetcher: jira.buildJiraFetcher(CONFIG, fetchImpl) });
-  /** One load of the project; gives the indexed passages of one ticket. */
   const load = async (key = "DEMO-1") => {
     await sync.syncProject("DEMO");
     return index.getChunksBySource(`jira:${key}`).map((c) => c.text);
@@ -116,11 +111,14 @@ test("a load indexes each bug field that holds text under its name, on every pag
   expect(s.fieldsAsked()).toEqual(Array(4).fill(`summary,description,comment,${IDS}`));
 });
 
-test("a site without the fields is asked as before, and so is the defect triage read", async () => {
+test("without these fields the search asks as before, and the defect triage read does not change", async () => {
   const s = site(() => reply([{ id: "customfield_8", name: "Team" }]), { issues: [ticket("DEMO-1")] });
   expect(flat(await (await bot(s.fetchImpl)).load())).not.toContain("Actual Results");
   expect(s.fieldsAsked()).toEqual(["summary,description,comment"]);
   expect(warn).not.toHaveBeenCalled();
+  const one = jira.buildIssueFetcher(CONFIG, s.fetchImpl);
+  for (let i = 0; i < 2; i++) expect(await one.fetchIssue("DEMO-1")).not.toHaveProperty("bugTexts");
+  expect(s.calls).toHaveLength(5); // a load: list and search; one ticket twice: one list, two searches
 
   const t = site(() => reply(FIELDS), { issues: [ticket("DEMO-1")] });
   await jira.buildOpenDefectsFetcher(CONFIG, {}, t.fetchImpl).fetchOpenDefects("DEMO");
@@ -159,7 +157,7 @@ test("a named ticket gives its first three passages and its last, live or indexe
   const { load, ask } = await bot(site(() => reply(FIELDS), { issues: [big] }).fetchImpl);
   const live = await ask();
   const all = await load();
-  expect(all.length).toBeGreaterThan(5);
+  expect(all).toHaveLength(5); // one more than is given
   expect(all[all.length - 1]).toContain("Fixed by a null check.");
   expect(live).toEqual([...all.slice(0, 3), all[all.length - 1]]);
   expect(await ask()).toEqual(live);

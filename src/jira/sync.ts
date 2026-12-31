@@ -12,7 +12,7 @@ import type { IssueMeta } from "../knowledge/service";
  * the module without real network calls. Production wiring builds a fetcher
  * around `globalThis.fetch` targeting
  * `<baseUrl>/rest/api/3/search/jql?jql=project=<KEY>&fields=summary,description,comment`
- * and flips through pages via the `nextPageToken` cursor the endpoint returns.
+ * (plus the ids of the site's bug fields) and flips through pages via the `nextPageToken` cursor.
  */
 
 export interface JiraIssue {
@@ -55,7 +55,7 @@ export interface OpenDefectsFetcher {
 /**
  * #3299 — one-issue read for the exact-key lookup leg. `fetchIssue` returns the
  * SINGLE issue named by its exact key (`DEMO-673`), or null when Jira hands back
- * nothing (absent / not visible). Read-only: one GET, maxResults 1, no writes,
+ * nothing (absent / not visible). Read-only: one search (plus the field list read), maxResults 1, no writes,
  * no project sweep. Structurally compatible with `KnowledgeService`'s
  * `IssueFetcher` seam (src/knowledge/service.ts), which never imports Jira code
  * at runtime.
@@ -159,7 +159,7 @@ export function basicAuthHeader(config: JiraClientConfig): string {
   return `Basic ${Buffer.from(`${config.email}:${config.apiToken}`).toString("base64")}`;
 }
 
-/** Rich text fields of a bug ticket, found on a site by name; the order of the text. */
+/** The text fields of a bug ticket, found on a site by name; the order of the text. */
 const BUG_FIELD_NAMES = [/^steps to reproduce$/i, /^expected results?$/i, /^actual results?$/i];
 
 type BugField = { id: string; name: string };
@@ -201,12 +201,11 @@ interface PaginatedSearchParams {
   fields: string;
   /** Page size; default 100. */
   maxResults?: number;
-  /** Added to `fields`, and their text to each issue. */
   bugFields?: BugField[];
 }
 
 /**
- * The ONE shared paginated-GET + Basic-auth implementation for Jira reads.
+ * The ONE shared paginated-GET + Basic-auth implementation for Jira issue searches.
  *
  * Hits `GET <baseUrl>/rest/api/3/search/jql?jql=<JQL>&fields=<FIELDS>&maxResults=<N>`
  * with Basic auth. Paginates via the `nextPageToken` cursor: the first request
@@ -217,7 +216,7 @@ interface PaginatedSearchParams {
  *
  * BOTH `buildJiraFetcher` (knowledge scope) and `buildOpenDefectsFetcher` (defect
  * scope) construct their reads from THIS helper — the JQL + `fields` are the only
- * things they parameterize. The auth line and cursor loop live here and nowhere
+ * things they parameterize, bug fields included. The search URL and cursor loop live here and nowhere
  * else (AC-9, anti-fork): no module may copy them.
  */
 async function fetchPaginatedIssues(
@@ -284,7 +283,7 @@ async function fetchPaginatedIssues(
  * `fetchPaginatedIssues` helper — it only parameterizes the JQL (`project=<KEY>`)
  * and `fields` (`summary,description,comment`, plus the site's bug fields); the auth + cursor loop are NOT
  * re-implemented here. The knowledge-sync URL contract (locked by
- * `tests/jira.test.ts`) is byte-identical to the pre-extraction behavior.
+ * `tests/jira.test.ts`) is byte-identical to the pre-extraction behavior on a site without bug fields.
  *
  * Not used by tests — tests inject a stub fetcher OR a fake `fetchImpl`. Exposed
  * so the scheduler / CLI can wire production usage in one line.
@@ -313,7 +312,7 @@ export function buildJiraFetcher(
 
 /**
  * Build an `IssueFetcher` for the #3299 exact-key live leg. Constructed FROM the
- * same shared `fetchPaginatedIssues` helper as every other Jira read — it only
+ * same shared `fetchPaginatedIssues` helper as every other Jira issue search — it only
  * parameterizes the JQL (`key = <KEY>`, `maxResults 1`) and its `fields` list;
  * the auth + cursor loop are NOT re-implemented (no new auth site, no new
  * search URL — anti-fork). A 404 or empty result surfaces as `null`
@@ -323,7 +322,7 @@ export function buildJiraFetcher(
  * #3307 — the field list is WIDENED beyond the sync's three (`status`,
  * `assignee`, `priority`, `resolution`, `updated` added to the SAME single GET)
  * so the caller can assemble a live facts line. Read-only, still maxResults 1;
- * the knowledge-sync fetcher above keeps its byte-identical field list (locked
+ * the knowledge-sync fetcher above asks for none of these five (locked
  * by `tests/key-lookup-meta.test.ts`).
  */
 export function buildIssueFetcher(
@@ -367,7 +366,7 @@ export function buildOpenDefectsJql(projectKey: string, scope: OpenDefectsScope 
  * Build an `OpenDefectsFetcher` for the DEFECT scope. Constructed FROM the same
  * shared `fetchPaginatedIssues` helper as `buildJiraFetcher` — it only swaps the
  * JQL (open-defects scope) and the `fields` (adds `labels,issuetype` so the
- * categorizer's input fields are surfaced). No copied auth / pagination loop.
+ * categorizer's input fields are surfaced), without the bug fields. No copied auth / pagination loop.
  */
 export function buildOpenDefectsFetcher(
   config: JiraClientConfig,

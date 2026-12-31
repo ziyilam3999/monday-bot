@@ -264,7 +264,7 @@ describe("buildJiraFetcher (HTTP wiring + ADF mapping)", () => {
     );
     const issues = await fetcher.fetchIssues("PROJ");
 
-    // 100 + 100 accumulated; loop stops on isLast:true (no 3rd fetch).
+    // 100 + 100 accumulated; loop stops on isLast:true (no 3rd search).
     expect(issues).toHaveLength(200);
     const urls = (fetchImpl as unknown as jest.Mock).mock.calls
       .map((c) => c[0] as string)
