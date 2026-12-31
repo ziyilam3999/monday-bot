@@ -37,7 +37,8 @@ function decodeSlackEntities(s: string): string {
  * separator (mrkdwn emphasis stripped).
  */
 export function renderTelegramReply(payload: QueryHandlerResult): string {
-  const body = stripMrkdwn(typeof payload?.text === "string" ? payload.text : "");
+  const answer = payload?.fullText ?? payload?.text;
+  const body = stripMrkdwn(typeof answer === "string" ? answer : "");
   const citationLines: string[] = [];
   for (const block of payload?.blocks ?? []) {
     if (block.type !== "context") continue;
@@ -56,7 +57,7 @@ export function renderTelegramReply(payload: QueryHandlerResult): string {
 /**
  * Split `text` into parts each ≤ `limit` chars (default 4096 — Telegram's
  * message ceiling). Prefers the last newline before the limit; hard-slices
- * when no newline exists. The concatenation of the parts always preserves the
+ * when no newline (or only blank text before it) exists. The concatenation of the parts always preserves the
  * input byte-for-byte (the newline a part splits on is kept in that part).
  */
 export function splitMessage(text: string, limit: number = DEFAULT_MESSAGE_LIMIT): string[] {
@@ -65,7 +66,10 @@ export function splitMessage(text: string, limit: number = DEFAULT_MESSAGE_LIMIT
   while (rest.length > limit) {
     const window = rest.slice(0, limit);
     const newline = window.lastIndexOf("\n");
-    const cut = newline >= 0 ? newline + 1 : limit; // keep the newline in the part
+    // Keep the newline in the part. No blank part and no half of a two-unit sign:
+    // Telegram refuses such a text, and the rest of the answer would be lost.
+    let cut = window.slice(0, newline + 1).trim() ? newline + 1 : limit;
+    if (cut > 1 && rest.codePointAt(cut - 1)! > 0xffff) cut -= 1;
     parts.push(rest.slice(0, cut));
     rest = rest.slice(cut);
   }

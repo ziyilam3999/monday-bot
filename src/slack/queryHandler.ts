@@ -13,7 +13,7 @@
  *
  * The underlying error IS logged to stderr for operator visibility.
  */
-import { formatAnswer, SlackBlock } from "./formatter";
+import { formatAnswer, markdownToMrkdwn, SlackBlock } from "./formatter";
 
 /**
  * Minimal contract: any object with a `query(question)` method that resolves
@@ -36,6 +36,8 @@ export interface QueryService {
 export interface QueryHandlerResult {
   text: string;
   blocks?: SlackBlock[];
+  /** The answer uncut (`text` is Slack's short notice); the error fallback has only `text`. */
+  fullText?: string;
 }
 
 /**
@@ -101,7 +103,8 @@ export async function handleQuery(
   try {
     const result = await resolved.query(question);
     const payload = formatAnswer(result);
-    return { text: payload.text, blocks: payload.blocks };
+    const fullText = markdownToMrkdwn(result.answer.trim()) || payload.text;
+    return { text: payload.text, blocks: payload.blocks, fullText };
   } catch (err) {
     // Operator-visible: full error via injected logger (Bolt's per-event
     // logger in production, console in tests/ad-hoc callers).

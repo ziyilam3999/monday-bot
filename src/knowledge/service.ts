@@ -352,6 +352,14 @@ export class KnowledgeService {
     const factsLines: string[] = [];
     const metaFailLines: string[] = [];
     const legStart = this.now();
+    // The model reads the live state too, without the assignee's name, so it does
+    // not call the state missing.
+    const tellModel = (key: string, meta: IssueMeta | undefined): void => {
+      const assignee = meta?.assignee && "shown to the user only";
+      const state = renderIssueFactsLine(key, meta && { ...meta, assignee });
+      const first = pinned.find((c) => c.source === `jira:${key}`);
+      if (first && state) first.note = `${state} The user already sees this line.`;
+    };
 
     for (const key of namedKeys) {
       const source = `jira:${key}`;
@@ -379,6 +387,7 @@ export class KnowledgeService {
         if (facts.status === "ok") {
           const line = renderIssueFactsLine(key, facts.meta);
           if (line) factsLines.push(line);
+          tellModel(key, facts.meta);
         } else if (facts.status === "miss" || facts.status === "timeout") {
           metaFailLines.push(keyMetaFailLine(key));
         }
@@ -393,6 +402,7 @@ export class KnowledgeService {
         liveKeys.push(key);
         const line = renderIssueFactsLine(key, fetched.meta);
         if (line) factsLines.push(line);
+        tellModel(key, fetched.meta);
       } else if (fetched.status === "timeout") {
         missLines.push(keyTimeoutLine(key));
       } else if (fetched.status === "miss") {

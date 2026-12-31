@@ -574,6 +574,8 @@ export interface Chunk {
   heading?: string;
   section?: string;
   score?: number;
+  /** Read by the model ahead of `text`; not part of an offline answer. */
+  note?: string;
 }
 
 export interface Citation {
@@ -615,7 +617,7 @@ function formatContext(chunks: Chunk[]): string {
       const meta = c.heading
         ? `(source: ${c.source}, heading: ${c.heading})`
         : `(source: ${c.source})`;
-      return `[${n}] ${meta}\n${c.text}`;
+      return `[${n}] ${meta}\n${c.note ? `${c.note}\n\n` : ""}${c.text}`;
     })
     .join("\n\n");
 }
