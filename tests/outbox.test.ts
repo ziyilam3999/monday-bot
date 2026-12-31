@@ -23,7 +23,7 @@ const ls = (folder: string) => fs.readdirSync(path.join(dir, folder)).sort();
 /** An outbox whose posts are kept in a list. `answer` stands in for Slack. */
 async function setup(answer: (n: number) => unknown = (n) => ({ ts: `1700.${n}` }), channel = CH, at = dir) {
   const [posts, alerts] = [[], []] as [OutboxPost[], string[]];
-  const post = async (msg: OutboxPost) => (await answer(posts.push(msg))) as { ts?: string };
+  const post = async (msg: OutboxPost) => (expect(ls("sending")).not.toEqual([]), await answer(posts.push(msg))) as { ts?: string };
   const box = new Outbox({ dir: at, channel, post, alert: (t) => void alerts.push(t) });
   const ready = box.prepare();
   if (ready) await box.tick();
@@ -103,13 +103,13 @@ describe("outbox", () => {
     file("a.txt", JSON.stringify({ ...RED, id: "a" }));
     fs.mkdirSync(path.join(dir, "new", "folder.json"));
     fs.symlinkSync(path.join(__dirname, "fixtures", "outbox-sample.json"), path.join(dir, "new", `${RED.id}.json`));
-    const sized = (id: string, size: number) => file(`${id}.json`, JSON.stringify({ ...RED, id, text: "x" }).padEnd(size));
+    const sized = (id: string, size: number) => file(`${id}.json`, JSON.stringify({ ...RED, id, text: "\u00e9" }).padEnd(size - 1));
     sized("size-4097", 4097);
     const bad = ls("new").length;
     sized("size-4096", 4096);
     put("z".repeat(80), { text: " last\nline\n" });
     await box.tick();
-    expect(posts.map((p) => p.text)).toEqual(["x", " last\nline\n"]);
+    expect(posts.map((p) => p.text)).toEqual(["\u00e9", " last\nline\n"]);
     put("held", {}, "sending");
     for (const id of ["size-4096", "f0", "held"]) put(id);
     put("waits", { thread: "held" });
