@@ -13,8 +13,8 @@ import {
 } from "./knowledge/startup";
 import { ConfluenceFetcher } from "./confluence/sync";
 import { JiraFetcher } from "./jira/sync";
-import { SlackAdapter, AppFactory } from "./slack/adapter";
-import { buildOutbox, OutboxPoster, slackPoster } from "./slack/outbox";
+import { SlackAdapter, AppFactory, REPORT_THREAD_TEXT } from "./slack/adapter";
+import { buildOutbox, OutboxPoster, slackPoster, telegramCopy } from "./slack/outbox";
 import { resolveModel } from "./llm/modelConfig";
 import { llmAuthMode } from "./llm/anthropicClient";
 import { crashText } from "./errorText";
@@ -248,12 +248,12 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
   // Declared here for the Slack send of the alerts.
   let adapter: SlackAdapter;
 
+  const telegramSender = () =>
+    opts.telegramTransportFactory?.() ?? new HttpTelegramTransport({ botToken: env.telegramBotToken! });
   const alert = buildAlert({
     env: process.env,
     slackSend: (userId, text) => adapter.sendDirectMessage(userId, text),
-    telegram: () =>
-      opts.telegramTransportFactory?.() ??
-      new HttpTelegramTransport({ botToken: env.telegramBotToken! }),
+    telegram: telegramSender,
   });
 
   // Wire Confluence + Jira knowledge sources (env-driven; skips cleanly when
@@ -276,7 +276,8 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
   }
 
   const outboxPost = opts.outboxPost ?? (appFactory ? undefined : slackPoster(env.slackBotToken));
-  const outbox = outboxPost && buildOutbox({ env: process.env, post: outboxPost, alert });
+  const copy = telegramCopy(process.env, telegramSender);
+  const outbox = outboxPost && buildOutbox({ env: process.env, post: outboxPost, alert, copy });
 
   // Admin surface for the Slack slash commands. /status-monday keeps its real
   // doc count via knowledge.getStatus(); /sync-confluence + /reindex forward to
@@ -333,6 +334,8 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
         allowedChatIds: env.telegramAllowedChatIds,
         knowledgeService: knowledge,
         transportFactory: opts.telegramTransportFactory,
+        fixedReply: (chat, to) =>
+          to.text === REPORT_THREAD_TEXT || outbox?.ownsCopy(chat, to.message_id) ? REPORT_THREAD_TEXT : undefined,
       });
       await telegram.start();
     } catch (err) {

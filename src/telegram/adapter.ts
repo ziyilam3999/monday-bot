@@ -68,6 +68,8 @@ export interface TelegramAdapterOptions {
   /** Injectable clock in epoch ms (fix round 1, finding 1): pins latencyMs
    * and the ask-log ts so ask-log assertions are deterministic. */
   nowFn?: () => number;
+  /** The one answer to a reply under this message, when it has one: nothing is searched then. */
+  fixedReply?: (chatId: number, to: { message_id: number; text?: string }) => string | undefined;
 }
 
 export class TelegramConfigError extends Error {
@@ -106,6 +108,7 @@ export class TelegramAdapter {
   private readonly sleepFn: SleepFn;
   private readonly minPollIntervalMs: number;
   private readonly nowFn: () => number;
+  private readonly fixedReply: TelegramAdapterOptions["fixedReply"];
   private stopped = false;
   private loopDone: Promise<void> = Promise.resolve();
   private backoffWaiters: Array<() => void> = [];
@@ -154,6 +157,7 @@ export class TelegramAdapter {
         }));
     this.minPollIntervalMs = opts.minPollIntervalMs ?? 1000;
     this.nowFn = opts.nowFn ?? Date.now;
+    this.fixedReply = opts.fixedReply;
     this.transport = opts.transportFactory
       ? opts.transportFactory()
       : new HttpTelegramTransport({ botToken: this.botToken });
@@ -184,9 +188,10 @@ export class TelegramAdapter {
     // is not an ask; the log must keep meaning "real asks" for the kill
     // rule). Anything else keeps today's byte-identical doc path below.
     const gate = classifyHelpGate(text);
-    if (gate.card && gate.arm) {
+    const fixed = message.reply_to_message && this.fixedReply?.(chatId, message.reply_to_message);
+    if (fixed || (gate.card && gate.arm)) {
       try {
-        await this.transport.sendMessage(chatId, buildHelpCard(gate.arm));
+        await this.transport.sendMessage(chatId, fixed ?? buildHelpCard(gate.arm!));
       } catch (err) {
         console.error(`Telegram adapter: sendMessage failed (${safeErrorText(err)}).`);
       }
