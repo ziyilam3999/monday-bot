@@ -76,7 +76,7 @@ function splitList(value: string | undefined): string[] {
 
 /**
  * Strip a trailing `/wiki` (and any trailing slash) from a Confluence URL to get
- * the Atlassian SITE ROOT. `buildConfluenceFetcher` re-appends `/wiki/rest/...`
+ * the Atlassian SITE ROOT. `buildConfluenceFetcher` re-appends `/wiki/api/v2/...`
  * and `buildJiraFetcher` appends `/rest/api/3`, so BOTH must receive the site
  * root — passing the raw `/wiki` URL would double it (plan-review fix A).
  */

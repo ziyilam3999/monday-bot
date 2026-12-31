@@ -278,6 +278,23 @@ describe("config.yaml has a Confluence sync schedule", () => {
   });
 });
 
+// The fetcher asks for the space id first, then lists that space's pages.
+const SITE = "https://example.atlassian.net";
+const PAGES_URL = `${SITE}/wiki/api/v2/spaces/900001/pages?limit=100&body-format=storage`;
+const spaceReply = {
+  ok: true,
+  status: 200,
+  statusText: "OK",
+  async json() {
+    return { results: [{ id: "900002", key: "OTHER" }, { id: "900001", key: "DEMO" }] };
+  },
+};
+
+function fetchInOrder(...replies: unknown[]) {
+  let call = 0;
+  return jest.fn(async () => replies[call++]) as unknown as typeof fetch;
+}
+
 describe("buildConfluenceFetcher (HTTP wiring)", () => {
   it("calls fetch with Basic auth and parses results into ConfluencePage[]", async () => {
     const fakeResponse = {
@@ -291,13 +308,14 @@ describe("buildConfluenceFetcher (HTTP wiring)", () => {
               id: "abc",
               title: "Hello",
               body: { storage: { value: "<p>Hi <b>world</b></p>" } },
-              space: { key: "DEMO" },
+              status: "current",
+              spaceId: "900001",
             },
           ],
         };
       },
     };
-    const fetchImpl = jest.fn(async () => fakeResponse) as unknown as typeof fetch;
+    const fetchImpl = fetchInOrder(spaceReply, fakeResponse);
     const fetcher = buildConfluenceFetcher(
       { baseUrl: "https://example.atlassian.net", email: "a@b.c", apiToken: "tok" },
       fetchImpl,
@@ -312,13 +330,11 @@ describe("buildConfluenceFetcher (HTTP wiring)", () => {
     expect(pages[0].spaceKey).toBe("DEMO");
     expect(pages[0].source).toBe("confluence:abc");
 
-    const callArgs = (fetchImpl as unknown as jest.Mock).mock.calls[0];
-    const url = callArgs[0] as string;
-    const init = callArgs[1] as { headers: Record<string, string> };
-    expect(url).toContain("/wiki/rest/api/content");
-    expect(url).toContain("spaceKey=DEMO");
-    expect(url).toContain("expand=body.storage");
-    expect(init.headers.Authorization).toMatch(/^Basic /);
+    const calls = (fetchImpl as unknown as jest.Mock).mock.calls;
+    expect(calls.map((c) => c[0])).toEqual([`${SITE}/wiki/api/v2/spaces?keys=DEMO`, PAGES_URL]);
+    for (const [, init] of calls as Array<[string, { headers: Record<string, string> }]>) {
+      expect(init.headers.Authorization).toMatch(/^Basic /);
+    }
   });
 
   it("throws on non-2xx HTTP", async () => {
@@ -336,6 +352,12 @@ describe("buildConfluenceFetcher (HTTP wiring)", () => {
     );
     await expect(fetcher.fetchPages("DEMO")).rejects.toThrow(/401/);
   });
+
+  it("throws on non-2xx from the page list", async () => {
+    const fetchImpl = fetchInOrder(spaceReply, { ok: false, status: 500, statusText: "Server Error" });
+    const fetcher = buildConfluenceFetcher({ baseUrl: SITE, email: "a@b.c", apiToken: "tok" }, fetchImpl);
+    await expect(fetcher.fetchPages("DEMO")).rejects.toThrow(/500/);
+  });
 });
 
 describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
@@ -352,7 +374,8 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
             id: r.id,
             title: `Title ${r.id}`,
             body: { storage: { value: `<p>Body for ${r.id}</p>` } },
-            space: { key: "DEMO" },
+            status: "current",
+            spaceId: "900001",
           })),
         };
         if (next !== undefined) body._links = { next };
@@ -363,18 +386,17 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
 
   it("AC-3: follows _links.next across N=3 pages, restores /wiki prefix, stops on terminal page", async () => {
     // 3 chained pages. Pages 1 and 2 carry `_links.next` (page 1's omits the
-    // `/wiki` context prefix — the exact real-API shape); the final page has no
+    // `/wiki` context prefix); the final page has no
     // next link (clean terminal). baseUrl WITHOUT a trailing slash.
     const responses = [
       // page 1 → next omits /wiki (must be restored)
-      makeResponse([{ id: "p1" }], "/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=100"),
+      makeResponse([{ id: "p1" }], "/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=100"),
       // page 2 → next already carries /wiki (must NOT be double-prefixed)
-      makeResponse([{ id: "p2" }], "/wiki/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=200"),
+      makeResponse([{ id: "p2" }], "/wiki/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=200"),
       // page 3 → no next link (terminal)
       makeResponse([{ id: "p3" }]),
     ];
-    let call = 0;
-    const fetchImpl = jest.fn(async () => responses[call++]) as unknown as typeof fetch;
+    const fetchImpl = fetchInOrder(spaceReply, ...responses);
 
     const fetcher = buildConfluenceFetcher(
       { baseUrl: "https://example.atlassian.net", email: "a@b.c", apiToken: "tok" },
@@ -387,59 +409,53 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
     const ids = pages.map((p) => p.id).sort();
     expect(ids).toEqual(["p1", "p2", "p3"]);
 
-    // (b) fetchImpl called EXACTLY N=3 times — walks every page, stops on the
-    // terminal page (no over-/under-fetch).
+    // (b) one space lookup plus EXACTLY N=3 page calls, stops on the terminal
+    // page (no over-/under-fetch).
     const mock = fetchImpl as unknown as jest.Mock;
-    expect(mock).toHaveBeenCalledTimes(3);
+    expect(mock).toHaveBeenCalledTimes(4);
 
-    // (c) /wiki prefix restored on the cursor that omitted it. Call index 1 is
+    // (c) /wiki prefix restored on the cursor that omitted it. Call index 2 is
     // the follow-up driven by page 1's `_links.next` (which lacked /wiki).
-    const followUpUrl = mock.mock.calls[1][0] as string;
-    expect(followUpUrl).toContain("/wiki/rest/api/content");
-    expect(followUpUrl).toContain("start=100");
+    const followUpUrl = mock.mock.calls[2][0] as string;
+    expect(followUpUrl).toContain("/wiki/api/v2/spaces/900001/pages");
+    expect(followUpUrl).toContain("cursor=100");
     // Exactly ONE slash between host and /wiki (trailing-slash-trim join).
-    expect(followUpUrl).toBe(
-      "https://example.atlassian.net/wiki/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=100",
-    );
+    expect(followUpUrl).toBe(`${PAGES_URL}&cursor=100`);
     // Page 2's cursor already had /wiki — confirm it was NOT double-prefixed.
-    const thirdUrl = mock.mock.calls[2][0] as string;
-    expect(thirdUrl).not.toContain("/wiki/wiki");
-    expect(thirdUrl).toContain("/wiki/rest/api/content");
+    const thirdUrl = mock.mock.calls[3][0] as string;
+    expect(thirdUrl).toBe(`${PAGES_URL}&cursor=200`);
   });
 
   it("AC-3b: trailing-slash baseUrl does not double-slash the first or followed URL", async () => {
     const responses = [
-      makeResponse([{ id: "p1" }], "/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=100"),
+      makeResponse([{ id: "p1" }], "/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=100"),
       makeResponse([{ id: "p2" }]),
     ];
-    let call = 0;
-    const fetchImpl = jest.fn(async () => responses[call++]) as unknown as typeof fetch;
+    const fetchImpl = fetchInOrder(spaceReply, ...responses);
     const fetcher = buildConfluenceFetcher(
       { baseUrl: "https://example.atlassian.net/", email: "a@b.c", apiToken: "tok" },
       fetchImpl,
     );
     await fetcher.fetchPages("DEMO");
     const mock = fetchImpl as unknown as jest.Mock;
-    const firstUrl = mock.mock.calls[0][0] as string;
-    const followUpUrl = mock.mock.calls[1][0] as string;
-    expect(firstUrl).toBe(
-      "https://example.atlassian.net/wiki/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100",
-    );
-    expect(followUpUrl).toBe(
-      "https://example.atlassian.net/wiki/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=100",
-    );
+    expect(mock.mock.calls.map((c) => c[0])).toEqual([
+      `${SITE}/wiki/api/v2/spaces?keys=DEMO`,
+      PAGES_URL,
+      `${PAGES_URL}&cursor=100`,
+    ]);
   });
 
   it("AC-4: MAX_PAGES guard terminates a perpetual non-empty cursor at exactly MAX_PAGES", async () => {
-    // Every response has NON-EMPTY results (so the empty-page guard cannot fire)
+    // Every page-list response has NON-EMPTY results (so the empty-page guard cannot fire)
     // and ALWAYS carries a next link (cursor never terminates). Only MAX_PAGES
     // can stop the loop.
     let n = 0;
-    const fetchImpl = jest.fn(async () => {
+    const fetchImpl = jest.fn(async (url: string) => {
+      if (url.includes("?keys=")) return spaceReply;
       n++;
       return makeResponse(
         [{ id: `page-${n}` }],
-        `/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=${n * 100}`,
+        `/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=${n * 100}`,
       );
     }) as unknown as typeof fetch;
 
@@ -450,11 +466,11 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
     const pages = await fetcher.fetchPages("DEMO");
 
     const mock = fetchImpl as unknown as jest.Mock;
-    // Loops far past the single first fetch, and stops at EXACTLY the cap.
+    // Loops far past the first page-list fetch, and stops at EXACTLY the cap plus the space lookup.
     expect(mock.mock.calls.length).toBeGreaterThan(1);
-    expect(mock).toHaveBeenCalledTimes(MAX_PAGES);
+    expect(mock).toHaveBeenCalledTimes(MAX_PAGES + 1);
     expect(MAX_PAGES).toBe(1000);
-    // Completed (returned) rather than hung; accumulated one page per fetch.
+    // Completed (returned) rather than hung; accumulated one page per page-list fetch.
     expect(pages).toHaveLength(MAX_PAGES);
   });
 
@@ -462,8 +478,10 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
     // A page returns ZERO results but STILL hands back a `_links.next`. The loop
     // must stop on the empty-results guard rather than follow the dangling
     // cursor forever. (Regression guard — NOT counted as proof of the #1189 fix.)
-    const fetchImpl = jest.fn(async () =>
-      makeResponse([], "/rest/api/content?spaceKey=DEMO&expand=body.storage&limit=100&start=100"),
+    const fetchImpl = jest.fn(async (url: string) =>
+      url.includes("?keys=")
+        ? spaceReply
+        : makeResponse([], "/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=100"),
     ) as unknown as typeof fetch;
 
     const fetcher = buildConfluenceFetcher(
@@ -473,7 +491,7 @@ describe("buildConfluenceFetcher pagination cursor (#1189)", () => {
     const pages = await fetcher.fetchPages("DEMO");
 
     const mock = fetchImpl as unknown as jest.Mock;
-    expect(mock).toHaveBeenCalledTimes(1);
+    expect(mock).toHaveBeenCalledTimes(2);
     expect(pages).toHaveLength(0);
   });
 });
@@ -493,18 +511,18 @@ describe("stripHtml entity coverage and ordering", () => {
               id: "id1",
               title: "T",
               body: { storage: { value: htmlValue } },
-              space: { key: "S" },
+              status: "current",
             },
           ],
         };
       },
     };
-    const fetchImpl = jest.fn(async () => fakeResponse) as unknown as typeof fetch;
+    const fetchImpl = fetchInOrder(spaceReply, fakeResponse);
     const fetcher = buildConfluenceFetcher(
       { baseUrl: "https://example.atlassian.net", email: "a@b.c", apiToken: "tok" },
       fetchImpl,
     );
-    const pages = await fetcher.fetchPages("S");
+    const pages = await fetcher.fetchPages("DEMO");
     return pages[0].body;
   }
 
@@ -543,5 +561,94 @@ describe("stripHtml entity coverage and ordering", () => {
     const body = await fetchOne("<p>A &amp; B &#38; C</p>");
     // &amp; → &, &#38; → & (also ampersand)
     expect(body).toBe("A & B & C");
+  });
+});
+
+describe("buildConfluenceFetcher v2 space and page list", () => {
+  const config = { baseUrl: SITE, email: "a@b.c", apiToken: "tok" };
+  const reply = (body: unknown) => ({ ok: true, status: 200, statusText: "OK", async json() { return body; } });
+  const page = (id: string, status: string) => ({ id, title: id, status, body: { storage: { value: id } } });
+  const NEXT = "/wiki/api/v2/spaces/900001/pages?limit=100&body-format=storage&cursor=abc";
+
+  // Any other address, the old one included, answers 410.
+  function fakeSite(first: unknown[], second: unknown[]) {
+    return jest.fn(async (url: string) => {
+      if (url === `${SITE}/wiki/api/v2/spaces?keys=demo`) return spaceReply;
+      if (url === PAGES_URL) return reply({ results: first, _links: { next: NEXT } });
+      if (url === `${SITE}${NEXT}`) return reply({ results: second });
+      return { ok: false, status: 410, statusText: "Gone" };
+    }) as unknown as typeof fetch;
+  }
+
+  it("returns the current pages of 2 result pages, under the space key asked for", async () => {
+    const fetchImpl = fakeSite([page("11", "current"), page("12", "archived"), page("14", "draft")], [page("13", "current")]);
+    const pages = await buildConfluenceFetcher(config, fetchImpl).fetchPages("demo");
+    expect(pages.map((p) => [p.id, p.spaceKey, p.body])).toEqual([
+      ["11", "demo", "11"],
+      ["13", "demo", "13"],
+    ]);
+  });
+
+  it("follows the next link when a whole result page is archived", async () => {
+    const fetchImpl = fakeSite([page("12", "archived")], [page("13", "current")]);
+    const pages = await buildConfluenceFetcher(config, fetchImpl).fetchPages("demo");
+    expect(pages.map((p) => p.id)).toEqual(["13"]);
+  });
+
+  it("keeps a page that has no status", async () => {
+    const fetchImpl = fetchInOrder(spaceReply, reply({ results: [{ id: "15" }] }));
+    const pages = await buildConfluenceFetcher(config, fetchImpl).fetchPages("DEMO");
+    expect(pages.map((p) => p.id)).toEqual(["15"]);
+  });
+
+  it.each([
+    { results: [] },
+    {},
+    { results: [null] },
+    { results: [{ id: "900002", key: "OTHER" }] },
+    { results: [{ key: "NO&PE" }] },
+    { results: [{ id: "", key: "NO&PE" }] },
+  ])(
+    "rejects when the space lookup answers %j",
+    async (body) => {
+      const fetchImpl = jest.fn(async () => reply(body)) as unknown as typeof fetch;
+      await expect(buildConfluenceFetcher(config, fetchImpl).fetchPages("NO&PE")).rejects.toThrow(
+        /no space id found for spaceKey=NO&PE/,
+      );
+      expect((fetchImpl as unknown as jest.Mock).mock.calls.map((c) => c[0])).toEqual([
+        `${SITE}/wiki/api/v2/spaces?keys=NO%26PE`,
+      ]);
+    },
+  );
+
+  it("rejects an empty space key with no request", async () => {
+    const fetchImpl = fetchInOrder(spaceReply);
+    await expect(buildConfluenceFetcher(config, fetchImpl).fetchPages("")).rejects.toThrow(/spaceKey/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("closed Confluence address", () => {
+  // Keeps the old v1 content address out; its /search form is allowed.
+  const CLOSED = /rest\/api\/content(?!\/search)/;
+
+  function files(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const full = path.join(dir, e.name);
+      return e.isDirectory() ? files(full) : [full];
+    });
+  }
+
+  it("matches the closed forms and lets search through", () => {
+    expect("/wiki/rest/api/content?spaceKey=X").toMatch(CLOSED);
+    expect("/wiki/rest/api/content/123").toMatch(CLOSED);
+    expect("/wiki/rest/api/content/search?cql=x").not.toMatch(CLOSED);
+  });
+
+  it("is in no file under src or scripts", () => {
+    const root = path.join(__dirname, "..");
+    const all = [...files(path.join(root, "src")), ...files(path.join(root, "scripts"))];
+    expect(all).toContain(path.join(root, "src", "confluence", "sync.ts"));
+    expect(all.filter((f) => CLOSED.test(fs.readFileSync(f, "utf-8")))).toEqual([]);
   });
 });

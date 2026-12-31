@@ -8,7 +8,7 @@ import { KnowledgeService, ConfluencePageInput } from "../knowledge/service";
  *
  * The HTTP fetcher is injected so tests can drive the module without real
  * network calls. Production wiring builds a fetcher around `globalThis.fetch`
- * targeting `<baseUrl>/wiki/rest/api/content?spaceKey=<KEY>&expand=body.storage`.
+ * targeting the v2 REST API under `<baseUrl>/wiki/api/v2`.
  */
 
 export interface ConfluencePage extends ConfluencePageInput {
@@ -17,10 +17,9 @@ export interface ConfluencePage extends ConfluencePageInput {
 }
 
 /**
- * Lowest-common-denominator fetcher signature. Returns the parsed JSON body of
- * `<baseUrl>/wiki/rest/api/content?spaceKey=<KEY>&expand=body.storage` (or the
- * stubbed equivalent in tests). Real impl strips HTML from `body.storage.value`
- * before yielding `ConfluencePage`s.
+ * Lowest-common-denominator fetcher signature. Returns pages of one space.
+ * Real impl strips HTML from `body.storage.value` before yielding
+ * `ConfluencePage`s.
  */
 export interface ConfluenceFetcher {
   fetchPages(spaceKey: string): Promise<ConfluencePage[]>;
@@ -44,10 +43,10 @@ export interface ConfluenceClientConfig {
   email: string;
   apiToken: string;
   /**
-   * Page-fetch size for the `&limit=` query param. Default 100.
+   * Page-fetch size for the `limit=` query param. Default 100.
    *
    * NOTE (#1189): this controls only the per-request page SIZE. The Atlassian
-   * content REST API caps `limit` (commonly 100) and paginates further results
+   * v2 REST API caps `limit` and paginates further results
    * via `_links.next` cursors. The fetcher now FOLLOWS those cursors to
    * exhaustion (see `fetchPages`), so a space with more results than one page is
    * fully retrieved regardless of the `limit` value — `pageLimit` just tunes how
@@ -65,12 +64,12 @@ export interface ConfluenceClientConfig {
 export const MAX_PAGES = 1000;
 
 /**
- * Build a `ConfluenceFetcher` backed by real Atlassian REST API. Hits
- * `GET <baseUrl>/wiki/rest/api/content?spaceKey=<KEY>&expand=body.storage` with
- * Basic auth (email + API token). Strips HTML to plain text.
+ * Build a `ConfluenceFetcher` backed by the Atlassian v2 REST API, with Basic
+ * auth (email + API token). Looks up the space id by key, then lists that
+ * space's pages. Leaves out a page whose status is a string other than
+ * `current` and strips the HTML of the rest to plain text.
  *
- * Not used by tests — tests inject a stub fetcher directly. Exposed so the
- * scheduler / CLI can wire production usage in one line.
+ * Exposed so the scheduler / CLI can wire production usage in one line.
  */
 export function buildConfluenceFetcher(
   config: ConfluenceClientConfig,
@@ -86,31 +85,44 @@ export function buildConfluenceFetcher(
   // every page of a large space — see `fetchPages` below and ConfluenceClientConfig.
   const limit = typeof config.pageLimit === "number" && config.pageLimit > 0 ? config.pageLimit : 100;
   const base = config.baseUrl.replace(/\/$/, "");
+  // One authenticated GET; a non-2xx reply throws.
+  async function getJson(url: string, spaceKey: string) {
+    const init = { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" } };
+    const res = await fetchImpl(url, init);
+    if (!res.ok) {
+      throw new Error(
+        `Confluence REST API returned ${res.status} ${res.statusText} for spaceKey=${spaceKey}`,
+      );
+    }
+    return (await res.json()) as { results?: unknown; _links?: { next?: unknown } };
+  }
   return {
     async fetchPages(spaceKey: string): Promise<ConfluencePage[]> {
+      // An empty `keys=` filter would not name one space.
+      if (!spaceKey) throw new TypeError("buildConfluenceFetcher: spaceKey must be non-empty");
+      const spaces = await getJson(
+        `${base}/wiki/api/v2/spaces?keys=${encodeURIComponent(spaceKey)}`,
+        spaceKey,
+      );
+      // Match the key too: an ignored filter could put another space first.
+      const spaceId = (Array.isArray(spaces.results) ? spaces.results : []).find(
+        (s) => String(s?.key).toLowerCase() === spaceKey.toLowerCase(),
+      )?.id;
+      if (!spaceId) {
+        throw new Error(`Confluence: no space id found for spaceKey=${spaceKey}`);
+      }
       const out: ConfluencePage[] = [];
-      // Cursor pagination: the first request is the well-known content URL; each
+      // Cursor pagination: the first list request is the space's page list; a non-final
       // response carries `_links.next` (a path) pointing at the following page.
       // We follow it to exhaustion, mirroring the Jira `nextPageToken` loop.
       let url: string | undefined =
-        `${base}/wiki/rest/api/content?spaceKey=${encodeURIComponent(spaceKey)}&expand=body.storage&limit=${limit}`;
+        `${base}/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?limit=${limit}&body-format=storage`;
       let pages = 0;
       while (url) {
-        const res = await fetchImpl(url, {
-          headers: {
-            Authorization: `Basic ${auth}`,
-            Accept: "application/json",
-          },
-        });
-        if (!res.ok) {
-          throw new Error(
-            `Confluence REST API returned ${res.status} ${res.statusText} for spaceKey=${spaceKey}`,
-          );
-        }
-        const data = (await res.json()) as { results?: unknown; _links?: { next?: unknown } };
+        const data: { results?: unknown; _links?: { next?: unknown } } = await getJson(url, spaceKey);
         const results = Array.isArray(data.results) ? data.results : [];
         for (const raw of results) {
-          const page = toConfluencePage(raw);
+          const page = toConfluencePage(raw, spaceKey);
           if (page) out.push(page);
         }
         pages++;
@@ -122,10 +134,10 @@ export function buildConfluenceFetcher(
         // 0-result page that still hands back a cursor (would otherwise spin).
         if (pages >= MAX_PAGES) break;
         if (results.length === 0) break;
-        // `_links.next` omits the `/wiki` context prefix (e.g.
-        // `/rest/api/content?...&start=100`); restore it so the next GET does not
-        // 404. Reuse the trailing-slash-trimmed base so a trailing slash on
-        // `baseUrl` does not produce a double slash.
+        // `_links.next` may come with or without the `/wiki` context prefix;
+        // add it when missing so the next GET does not 404. Reuse the
+        // trailing-slash-trimmed base so a trailing slash on `baseUrl` does not
+        // produce a double slash.
         const nextPath = next.startsWith("/wiki") ? next : `/wiki${next.startsWith("/") ? "" : "/"}${next}`;
         url = `${base}${nextPath}`;
       }
@@ -134,26 +146,26 @@ export function buildConfluenceFetcher(
   };
 }
 
-function toConfluencePage(raw: unknown): ConfluencePage | null {
+function toConfluencePage(raw: unknown, spaceKey: string): ConfluencePage | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as {
     id?: unknown;
     title?: unknown;
     body?: { storage?: { value?: unknown } };
-    space?: { key?: unknown };
+    status?: unknown;
   };
   if (typeof r.id !== "string" || r.id.length === 0) return null;
+  if (typeof r.status === "string" && r.status !== "current") return null;
   const title = typeof r.title === "string" ? r.title : "";
   const html = typeof r.body?.storage?.value === "string" ? r.body!.storage!.value! : "";
   const body = stripHtml(html);
-  const spaceKey = typeof r.space?.key === "string" ? r.space!.key! : undefined;
   const page: ConfluencePage = {
     id: r.id,
     title,
     body,
     source: `confluence:${r.id}`,
+    spaceKey,
   };
-  if (spaceKey !== undefined) page.spaceKey = spaceKey;
   return page;
 }
 
