@@ -22,7 +22,7 @@ export interface ConfluencePage extends ConfluencePageInput {
  * `ConfluencePage`s.
  */
 export interface ConfluenceFetcher {
-  /** `onCutShort` is called when the list stops before its end. */
+  /** `onCutShort` is called at the page cap, on an empty page with a next link and on a reply without a list. */
   fetchPages(spaceKey: string, onCutShort?: () => void): Promise<ConfluencePage[]>;
 }
 

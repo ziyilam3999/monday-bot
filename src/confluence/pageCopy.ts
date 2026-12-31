@@ -11,18 +11,17 @@ export const defaultPagesDir = (): string =>
 type SavedPage = Pick<ConfluencePage, "id" | "title" | "body">;
 interface Saved {
   version: number;
-  /** The address of the Confluence site; it stays out of the log. */
+  /** The address of the Confluence site; PageCopy does not log it. */
   site: string;
   spaceKey: string;
-  /** When the load of these pages began. */
   readAt: number;
   pages: SavedPage[];
 }
 
 /** An error's code only: its message can hold a path. */
-const code = (err: unknown): string => (err as NodeJS.ErrnoException)?.code ?? "not readable";
+const code = (err: unknown): string => (err as NodeJS.ErrnoException)?.code ?? "no error code";
 
-/** The path with its links followed; the part that does not exist yet stays as given. */
+/** The path with its links followed; a part that cannot be resolved stays as given. */
 function realPath(p: string): string {
   try {
     return fs.realpathSync.native(p);
@@ -32,7 +31,7 @@ function realPath(p: string): string {
   }
 }
 
-/** Makes the folder; returns why it cannot be used, or undefined. */
+/** Makes the folder unless the path is refused; returns why it cannot be used, or undefined. */
 export function preparePagesDir(dir: string): string | undefined {
   if (!path.isAbsolute(dir)) return "the path is not absolute";
   for (let p = realPath(dir); ; p = path.dirname(p)) {
@@ -48,10 +47,10 @@ export function preparePagesDir(dir: string): string | undefined {
   return undefined;
 }
 
-/** Loads spaces like ConfluenceSync and keeps the pages of the last good load on disk. */
+/** Loads spaces like ConfluenceSync and saves the pages of the newest good load on disk. */
 export class PageCopy {
   private begun = 0;
-  /** Start order of the load whose pages are saved, per space. */
+  /** Start order of the newest good load, per space. */
   private readonly savedOrder = new Map<string, number>();
 
   constructor(
@@ -63,7 +62,7 @@ export class PageCopy {
     },
   ) {}
 
-  /** One load. A good one replaces the saved copy; a failed one, one of 0 pages or a cut-short list does not. */
+  /** One load. A good one replaces the saved copy unless a newer good one ended first; a failed one, one of 0 pages or a cut-short list does not. */
   async syncSpace(space: string): Promise<ConfluenceSyncResult> {
     const order = ++this.begun;
     const readAt = (this.opts.now ?? Date.now)();

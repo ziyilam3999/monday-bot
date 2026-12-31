@@ -40,7 +40,7 @@ export interface KnowledgeSourcesDeps {
   logger?: KnowledgeSourcesLogger;
   /** Told when a source goes down or is back; defaults to a log line. */
   alert?: (text: string) => void;
-  /** Clock for the "since" time (tests). */
+  /** Clock for the "since" time and the start time of a saved load (tests). */
   now?: () => number;
 }
 
