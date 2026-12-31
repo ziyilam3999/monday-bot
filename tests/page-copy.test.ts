@@ -143,7 +143,7 @@ describe("saved Confluence pages", () => {
     };
     const inRepo = "the folder is inside a git repo";
     const repo = path.join(home, "repo");
-    for (const d of [repo, path.join(home, "b", "sub")]) fs.mkdirSync(d, { recursive: true });
+    for (const d of [path.join(repo, "sub"), path.join(home, "b", "sub")]) fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(repo, ".git"), "gitdir: elsewhere");
     fs.symlinkSync(path.join(repo, "sub"), path.join(home, "link"));
     fs.symlinkSync(path.join(home, "b", "sub"), path.join(repo, "link"));

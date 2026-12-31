@@ -203,7 +203,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       const sync = new ConfluenceSync({ knowledge: deps.knowledge, fetcher, logger });
       confluenceSync = sync;
       confluenceSpaces.push(...spaces);
-      // The check and the write get one text, so a link cannot give them two folders, and pages of an injected fetcher do not go to the default folder.
+      // One text for the check and the write, so a link before ".." cannot split them. Pages of an injected fetcher do not go to the default folder.
       const setting = env.MONDAY_PAGES_DIR?.trim();
       const dir = setting ? path.normalize(setting) : deps.confluenceFetcher ? undefined : defaultPagesDir();
       const refused = dir && preparePagesDir(dir);
