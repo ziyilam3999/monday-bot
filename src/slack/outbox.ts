@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { webApi } from "@slack/bolt";
+import { errorText } from "../errorText";
 
 /** The folder and file rules are in docs/outbox-format.md. */
 const FOLDERS = ["new", "sending", "sent", "unsure", "refused"] as const;
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
+const TICK_MS = 30_000;
 const NOT_REACHED = ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"]; // from before a connection stood
 
 export type OutboxPost = { channel: string; text: string; thread_ts?: string; reply_broadcast?: boolean };
@@ -38,7 +41,9 @@ function parseMessage(file: string, id: string): { text: string; thread: string 
 /** Posts the files of the outbox folder to one channel. A message that may have arrived is not posted again. */
 export class Outbox {
   private readonly slips = new Map<string, { channel: string; ts: string; thread?: string | null }>();
+  private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
+  private stopped = false;
   private readonly told = new Set<string>();
 
   constructor(private readonly opts: OutboxOptions) {}
@@ -56,7 +61,7 @@ export class Outbox {
       for (const f of FOLDERS) fs.mkdirSync(this.at(f), { recursive: true, mode: 0o700 });
       for (const name of fs.readdirSync(this.at("sent")).filter((n) => !n.startsWith("."))) {
         const { channel, ts, thread } = JSON.parse(fs.readFileSync(this.at("sent", name), "utf8"));
-        if (typeof channel !== "string" || typeof ts !== "string") return off("a slip is damaged");
+        if (!name.endsWith(".json") || typeof channel !== "string" || typeof ts !== "string") return off("a slip is damaged");
         this.slips.set(name.slice(0, -5), { channel, ts, thread });
       }
       // Left by a stop in the middle of a post, or by a move that failed after it.
@@ -70,6 +75,25 @@ export class Outbox {
     return true;
   }
 
+  start(): void {
+    if (!this.prepare()) return;
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+    this.timer.unref();
+    void this.tick();
+  }
+
+  /** Waits for the post under way. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearInterval(this.timer);
+    await this.running;
+  }
+
+  /** Is this thread one that a message of the outbox began? */
+  owns(channel: string, threadTs: string): boolean {
+    return [...this.slips.values()].some((s) => s.channel === channel && s.ts === threadTs);
+  }
+
   /** One look into the folder new. A call during a look gets that look. */
   tick(): Promise<void> {
     this.running ??= this.takeAll().catch(this.broken).finally(() => (this.running = undefined));
@@ -78,11 +102,12 @@ export class Outbox {
 
   private async takeAll(): Promise<void> {
     for (const name of fs.readdirSync(this.at("new")).sort()) {
-      if (!name.startsWith(".")) await this.take(name).catch(this.broken);
+      if (this.stopped || (!name.startsWith(".") && (await this.take(name).catch(this.broken)))) return;
     }
   }
 
-  private async take(name: string): Promise<void> {
+  /** True when Slack takes no other file now either: it asks to wait or was not reached. */
+  private async take(name: string): Promise<boolean | void> {
     const id = name.endsWith(".json") ? name.slice(0, -5) : "";
     let msg: ReturnType<typeof parseMessage>;
     try {
@@ -112,6 +137,7 @@ export class Outbox {
       if (!why) return this.unsure(name);
       fs.renameSync(this.at("sending", name), this.at("new", name));
       this.failed(`outbox: Slack did not take a message (${why}), it is tried again`);
+      return (err as { code?: string }).code !== "slack_webapi_platform_error";
     }
   }
 
@@ -138,4 +164,39 @@ function notPosted(err: unknown): string | undefined {
   if (e.code === "slack_webapi_platform_error") return /^(?!(fatal|internal)_error$)\w+$/.test(no) ? no : undefined;
   if (e.code === "slack_webapi_rate_limited_error") return "too many requests";
   return NOT_REACHED.find((code) => code === e.original?.code);
+}
+
+/** A client of its own: the default one repeats a post whose answer got lost. */
+export function slackPoster(token: string, slackApiUrl?: string): OutboxPoster {
+  const client = new webApi.WebClient(token, {
+    retryConfig: { retries: 0 },
+    rejectRateLimitedCalls: true,
+    timeout: 30_000,
+    ...(slackApiUrl ? { slackApiUrl } : {}),
+  });
+  return (msg) => client.chat.postMessage({ ...msg, unfurl_links: false } as webApi.ChatPostMessageArguments);
+}
+
+/** The outbox of the settings OUTBOX_DIR and OUTBOX_CHANNEL; undefined (off) unless both are good. */
+export function buildOutbox(opts: {
+  env: NodeJS.ProcessEnv;
+  post: OutboxPoster;
+  alert: (text: string) => void;
+}): Outbox | undefined {
+  const dir = opts.env.OUTBOX_DIR?.trim();
+  const channel = opts.env.OUTBOX_CHANNEL?.trim();
+  if (!dir && !channel) return undefined;
+  if (!dir || !path.isAbsolute(dir) || !channel || !/^[CG][A-Z0-9]+$/.test(channel)) {
+    console.log("outbox: off, OUTBOX_DIR must be a full path and OUTBOX_CHANNEL a channel id");
+    return undefined;
+  }
+  // An alert that throws would end the look, or the start of the bot.
+  const alert = (text: string) => {
+    try {
+      opts.alert(text);
+    } catch (err) {
+      console.log(`outbox: an alert failed: ${errorText(err)}`);
+    }
+  };
+  return new Outbox({ dir, channel, post: opts.post, alert });
 }

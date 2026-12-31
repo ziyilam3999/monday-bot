@@ -14,6 +14,7 @@ import {
 import { ConfluenceFetcher } from "./confluence/sync";
 import { JiraFetcher } from "./jira/sync";
 import { SlackAdapter, AppFactory } from "./slack/adapter";
+import { buildOutbox, OutboxPoster, slackPoster } from "./slack/outbox";
 import { resolveModel } from "./llm/modelConfig";
 import { llmAuthMode } from "./llm/anthropicClient";
 import { crashText } from "./errorText";
@@ -42,6 +43,8 @@ export interface RunMondayOptions {
   scheduler?: Scheduler;
   /** Override Telegram transport factory (#3277 tests). Default: real HTTP transport. */
   telegramTransportFactory?: () => TelegramTransport;
+  /** Inject the send of the outbox (tests). With a fake app and no such send the outbox stays off. */
+  outboxPost?: OutboxPoster;
 }
 
 export interface RunMondayHandle {
@@ -245,6 +248,14 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
   // Declared here for the load alert's Slack send.
   let adapter: SlackAdapter;
 
+  const alert = buildAlert({
+    env: process.env,
+    slackSend: (userId, text) => adapter.sendDirectMessage(userId, text),
+    telegram: () =>
+      opts.telegramTransportFactory?.() ??
+      new HttpTelegramTransport({ botToken: env.telegramBotToken! }),
+  });
+
   // Wire Confluence + Jira knowledge sources (env-driven; skips cleanly when
   // creds absent). Initial sync runs in the background — it MUST NOT block
   // adapter.start() and a sync failure MUST NOT crash startup.
@@ -255,13 +266,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     confluenceFetcher: opts.confluenceFetcher,
     jiraFetcher: opts.jiraFetcher,
     scheduler: opts.scheduler,
-    alert: buildAlert({
-      env: process.env,
-      slackSend: (userId, text) => adapter.sendDirectMessage(userId, text),
-      telegram: () =>
-        opts.telegramTransportFactory?.() ??
-        new HttpTelegramTransport({ botToken: env.telegramBotToken! }),
-    }),
+    alert,
   });
 
   const appFactoryExplicitlySupplied = opts.appFactory !== undefined;
@@ -269,6 +274,9 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
   if (!appFactory && process.env.MONDAY_TEST_MODE === "1") {
     appFactory = createFakeAppFactory();
   }
+
+  const outboxPost = opts.outboxPost ?? (appFactory ? undefined : slackPoster(env.slackBotToken));
+  const outbox = outboxPost && buildOutbox({ env: process.env, post: outboxPost, alert });
 
   // Admin surface for the Slack slash commands. /status-monday keeps its real
   // doc count via knowledge.getStatus(); /sync-confluence + /reindex forward to
@@ -293,6 +301,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
       // rebuilds the vocab on EVERY /ask, so label-awareness activates with no
       // restart the moment the catalog lands (in lockstep with /jql).
       askAugment: buildAskJiraAugment({ env: process.env }),
+      isReportThread: outbox && ((channel, threadTs) => outbox.owns(channel, threadTs)),
     });
   } catch (err) {
     return handleStartupError(err);
@@ -332,6 +341,9 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     console.log(`Telegram listening (allowed chats: ${env.telegramAllowedChatIds.length}).`);
   }
 
+  // After the last start that can end the process: a post would be cut by it.
+  outbox?.start();
+
   // Signal listener references — captured so shutdown() can remove them,
   // preventing listener accumulation when runMonday() is called repeatedly.
   let onSIGINT: (() => void) | undefined;
@@ -343,6 +355,7 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     stopped = true;
     if (onSIGINT) process.off("SIGINT", onSIGINT);
     if (onSIGTERM) process.off("SIGTERM", onSIGTERM);
+    await outbox?.stop();
     try {
       await adapter.stop();
     } catch (err) {
