@@ -60,6 +60,12 @@ TELEGRAM_ALLOWED_CHAT_IDS=123456789
   comes back — also when that is hours later (Telegram holds them for a
   limited time). This differs from the boot drain at start-up, which
   discards the queued backlog.
+- **Load alert:** when Confluence or Jira cannot be loaded or gives nothing, and
+  when it is back, Monday sends one message to the first private chat in
+  `TELEGRAM_ALLOWED_CHAT_IDS`, and to the Slack member id in
+  `ALERT_SLACK_USER_ID` when that is set. With neither set it is a log line. A
+  fault that began before a restart is reported once more after it. While a
+  source is down, answers start with a note that says so.
 
 ## 5. The ask log (2-week measure)
 

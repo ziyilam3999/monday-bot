@@ -17,7 +17,8 @@ import { SlackAdapter, AppFactory } from "./slack/adapter";
 import { resolveModel } from "./llm/modelConfig";
 import { AdminService } from "./slack/commands";
 import { TelegramAdapter } from "./telegram/adapter";
-import { TelegramTransport } from "./telegram/transport";
+import { HttpTelegramTransport, TelegramTransport } from "./telegram/transport";
+import { buildAlert } from "./knowledge/alert";
 import { buildAnswerJql } from "./jira/answerJql";
 import { buildAskJiraAugment } from "./jira/askAreaAugment";
 
@@ -242,6 +243,10 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
   // Wire Confluence + Jira knowledge sources (env-driven; skips cleanly when
   // creds absent). Initial sync runs in the background — it MUST NOT block
   // adapter.start() and a sync failure MUST NOT crash startup.
+
+  // Declared here for the load alert, which runs after the adapter is built.
+  let adapter: SlackAdapter;
+
   const sources = startKnowledgeSources({
     knowledge,
     env: process.env,
@@ -249,6 +254,13 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     confluenceFetcher: opts.confluenceFetcher,
     jiraFetcher: opts.jiraFetcher,
     scheduler: opts.scheduler,
+    alert: buildAlert({
+      env: process.env,
+      slackSend: (userId, text) => adapter.sendDirectMessage(userId, text),
+      telegram: () =>
+        opts.telegramTransportFactory?.() ??
+        new HttpTelegramTransport({ botToken: env.telegramBotToken! }),
+    }),
   });
 
   const appFactoryExplicitlySupplied = opts.appFactory !== undefined;
@@ -268,7 +280,6 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     answerJql: buildAnswerJql({ env: process.env }),
   };
 
-  let adapter: SlackAdapter;
   try {
     adapter = new SlackAdapter({
       botToken: env.slackBotToken,
