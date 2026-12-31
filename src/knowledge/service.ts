@@ -281,6 +281,7 @@ export class KnowledgeService {
   private readonly recall: ResolvedRecall;
   private readonly issueLookup: IssueLookupOptions | undefined;
   private initialSyncPhase: InitialSyncPhase = "not-started";
+  private sourceNotice: () => string | undefined = () => undefined;
 
   constructor(opts: KnowledgeServiceOptions = {}) {
     this.vectorIndex = opts.index ?? new VectorIndex();
@@ -293,7 +294,17 @@ export class KnowledgeService {
     this.issueLookup = opts.issueLookup;
   }
 
+  setSourceNotice(notice: () => string | undefined): void {
+    this.sourceNotice = notice;
+  }
+
   async query(question: string): Promise<QueryResult> {
+    const result = await this.answerQuestion(question);
+    const notice = this.sourceNotice();
+    return notice ? { ...result, answer: `${notice}\n\n${result.answer}` } : result;
+  }
+
+  private async answerQuestion(question: string): Promise<QueryResult> {
     if (typeof question !== "string") {
       throw new TypeError("KnowledgeService.query: question must be a string");
     }
