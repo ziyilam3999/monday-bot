@@ -78,6 +78,7 @@ describe("#1165 — CLI entry loads .env via process.loadEnvFile()", () => {
     delete childEnv.SLACK_BOT_TOKEN;
     delete childEnv.SLACK_APP_TOKEN;
     delete childEnv.MONDAY_TEST_MODE;
+    delete childEnv.ANTHROPIC_API_KEY;
 
     const result = execFileSync(process.execPath, [DIST_ENTRY], {
       cwd: dir,
@@ -90,6 +91,9 @@ describe("#1165 — CLI entry loads .env via process.loadEnvFile()", () => {
     // from the .env → fake Bolt app → ready-log → process.exit(0).
     // (G3) Assert on stdout only — pdfjs warns on stderr.
     expect(result).toContain(READY_LOG);
+    // Printed after .env is loaded: the name, not the value.
+    expect(result.match(/^llm-auth: .*$/gm)).toEqual(["llm-auth: api-key"]);
+    expect(result).not.toContain("test-stub-key");
   });
 
   it("(b) a missing .env does not crash — guard swallows ENOENT, falls back to shell env", () => {
@@ -98,13 +102,13 @@ describe("#1165 — CLI entry loads .env via process.loadEnvFile()", () => {
     writeFileSync(join(dir, "config.yaml"), "indexPath: ./tmp/index\n", "utf8");
 
     // Tokens passed DIRECTLY in the child env (the shell-exported fallback).
-    const childEnv = {
+    const childEnv: NodeJS.ProcessEnv = {
       ...process.env,
       SLACK_BOT_TOKEN: "xoxb-stub-1165",
       SLACK_APP_TOKEN: "xapp-stub-1165",
       MONDAY_TEST_MODE: "1",
-      ANTHROPIC_API_KEY: "test-stub-key",
     };
+    delete childEnv.ANTHROPIC_API_KEY;
 
     const result = execFileSync(process.execPath, [DIST_ENTRY], {
       cwd: dir,
@@ -116,5 +120,6 @@ describe("#1165 — CLI entry loads .env via process.loadEnvFile()", () => {
     // process.loadEnvFile() threw ENOENT, the guard swallowed it, and startup
     // fell back to the shell-passed tokens → ready-log + clean exit.
     expect(result).toContain(READY_LOG);
+    expect(result.match(/^llm-auth: .*$/gm)).toEqual(["llm-auth: none"]);
   });
 });
