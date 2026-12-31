@@ -240,13 +240,12 @@ export async function runMonday(opts: RunMondayOptions = {}): Promise<RunMondayH
     issueLookup: buildIssueLookupFromEnv(process.env),
   });
 
+  // Declared here for the load alert's Slack send.
+  let adapter: SlackAdapter;
+
   // Wire Confluence + Jira knowledge sources (env-driven; skips cleanly when
   // creds absent). Initial sync runs in the background — it MUST NOT block
   // adapter.start() and a sync failure MUST NOT crash startup.
-
-  // Declared here for the load alert, which runs after the adapter is built.
-  let adapter: SlackAdapter;
-
   const sources = startKnowledgeSources({
     knowledge,
     env: process.env,

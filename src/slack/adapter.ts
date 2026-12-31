@@ -298,7 +298,7 @@ export class SlackAdapter {
     });
   }
 
-  /** Post to one member by member id. Used by the load alert. */
+  /** Post to one member by member id. */
   async sendDirectMessage(userId: string, text: string): Promise<void> {
     await this.app.client.chat.postMessage({ channel: userId, text });
   }

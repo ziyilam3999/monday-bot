@@ -50,8 +50,12 @@ export function buildAlert(opts: AlertOptions): (text: string) => void {
   return (text) => {
     log(`alert: ${text}`);
     if (chatId) {
-      const transport = opts.telegram();
-      void attempt("Telegram", () => transport.sendMessage(chatId, text), () => transport.abortInFlight?.());
+      let transport: TelegramTransport | undefined;
+      void attempt(
+        "Telegram",
+        async () => (transport = opts.telegram()).sendMessage(chatId, text),
+        () => transport?.abortInFlight?.(),
+      );
     }
     if (slackUser) void attempt("Slack", () => opts.slackSend(slackUser, text));
   };

@@ -4,7 +4,7 @@ import type { TelegramTransport } from "../src/telegram/transport";
 
 const BOTH = {
   TELEGRAM_BOT_TOKEN: "fixture-placeholder",
-  TELEGRAM_ALLOWED_CHAT_IDS: "-100,4242,4343",
+  TELEGRAM_ALLOWED_CHAT_IDS: "-100,0,4242,4343",
   ALERT_SLACK_USER_ID: "U0FIXTURE",
 };
 const settle = () => new Promise((r) => setImmediate(r));
@@ -34,7 +34,7 @@ function setup(env: Record<string, string>, fail: { telegram?: boolean; slack?: 
 
 describe("load alert", () => {
   it("goes to the first private chat and to the member", async () => {
-    const h = setup(BOTH);
+    const h = setup({ ...BOTH, ALERT_SLACK_USER_ID: " U0FIXTURE " });
     h.alert("down");
     await settle();
     expect(h.telegram).toEqual([[4242, "down"]]);
@@ -43,7 +43,7 @@ describe("load alert", () => {
   });
 
   it("leaves out a group id, and a value that is not one member id", async () => {
-    for (const bad of ["C0FIXTURE", "<U0FIXTURE", "U0FIXTURE,U1FIXTURE", "U0 fixture"]) {
+    for (const bad of ["C0FIXTURE", "<U0FIXTURE", "U0FIXTURE,U1FIXTURE", "U0 fixture", "U"]) {
       const h = setup({ ...BOTH, TELEGRAM_ALLOWED_CHAT_IDS: "-100,0", ALERT_SLACK_USER_ID: bad });
       h.alert("down");
       await settle();
@@ -57,7 +57,7 @@ describe("load alert", () => {
   });
 
   it("is a log line when neither way is set up", async () => {
-    const h = setup({ TELEGRAM_ALLOWED_CHAT_IDS: "4242" });
+    const h = setup({ TELEGRAM_ALLOWED_CHAT_IDS: "4242", TELEGRAM_BOT_TOKEN: "  " });
     h.alert("down");
     await settle();
     expect([h.telegram, h.slack]).toEqual([[], []]);
@@ -76,6 +76,21 @@ describe("load alert", () => {
     await settle();
     expect(noSlack.telegram).toHaveLength(1);
     expect(noSlack.logs).toContain("alert: Slack send failed: channel_not_found");
+
+    const slack: string[] = [];
+    const logs: string[] = [];
+    const alert = buildAlert({
+      env: BOTH,
+      slackSend: async (_user: string, text: string) => void slack.push(text),
+      telegram: () => {
+        throw new Error("no transport");
+      },
+      log: (msg) => logs.push(msg),
+    });
+    expect(() => alert("down")).not.toThrow();
+    expect(slack).toEqual(["down"]);
+    await settle();
+    expect(logs).toContain("alert: Telegram send failed: no transport");
   });
 
   it("a send that does not return is given up after 30 seconds and holds back nothing", async () => {
