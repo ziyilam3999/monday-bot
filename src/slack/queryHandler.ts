@@ -1,7 +1,7 @@
 /**
  * Centralised query → Slack-payload handler used by both the `app_mention` and
  * `/ask` paths. Wraps the knowledge service `query()` call in a single
- * try/catch and returns a Slack-postable payload (`{ text, blocks? }`) in
+ * try/catch and returns a payload (`{ text, blocks? }`, plus `fullText` on success) in
  * either case.
  *
  * Why this exists (US-10): when the LLM, vector index, or embeddings backend
@@ -13,7 +13,7 @@
  *
  * The underlying error IS logged to stderr for operator visibility.
  */
-import { formatAnswer, SlackBlock } from "./formatter";
+import { formatAnswer, markdownToMrkdwn, SlackBlock } from "./formatter";
 
 /**
  * Minimal contract: any object with a `query(question)` method that resolves
@@ -36,6 +36,8 @@ export interface QueryService {
 export interface QueryHandlerResult {
   text: string;
   blocks?: SlackBlock[];
+  /** The answer uncut (`text` is cut at 1,000 signs); the error fallback has only `text`. */
+  fullText?: string;
 }
 
 /**
@@ -101,7 +103,8 @@ export async function handleQuery(
   try {
     const result = await resolved.query(question);
     const payload = formatAnswer(result);
-    return { text: payload.text, blocks: payload.blocks };
+    const fullText = markdownToMrkdwn(result.answer.trim()) || payload.text;
+    return { text: payload.text, blocks: payload.blocks, fullText };
   } catch (err) {
     // Operator-visible: full error via injected logger (Bolt's per-event
     // logger in production, console in tests/ad-hoc callers).
