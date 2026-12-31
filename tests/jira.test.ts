@@ -170,6 +170,47 @@ describe("adfToText (ADF → plaintext)", () => {
     expect(out).not.toContain("paragraph");
   });
 
+  const text = (t: string, mark?: string) => ({
+    type: "text",
+    text: t,
+    ...(mark ? { marks: [{ type: mark }] } : {}),
+  });
+  const node = (type: string, ...content: unknown[]) => ({ type, content });
+  const p = (t: string) => node("paragraph", text(t));
+
+  it("puts a line end after blocks and hard breaks, with no blank line between", () => {
+    const doc = node(
+      "doc",
+      node("heading", text(" Steps ")),
+      node("paragraph", text("Open it."), { type: "mention", attrs: {} }),
+      node("paragraph"),
+      { type: "rule" },
+      node("paragraph", text("Press Save."), { type: "hardBreak" }, { type: "hardBreak" }, text("Wait.")),
+      node("bulletList", node("listItem", p("one"), node("orderedList", node("listItem", p("two"))))),
+      node("taskList", node("taskItem", text("three")), node("taskItem", text("four"))),
+      node("table", node("tableRow", node("tableHeader", p("Field")), node("tableCell", p("Value")))),
+      node("codeBlock", text("a =\t1\n\n\n\u00a0b = 2")),
+      p("Done."),
+    );
+    expect(adfToText(doc)).toBe(
+      "Steps\nOpen it.\nPress Save.\nWait.\none\ntwo\nthree\nfour\nField\nValue\na = 1\n\u00a0b = 2\nDone.",
+    );
+  });
+
+  it("keeps a word whole across marks and puts a space where a node has no text", () => {
+    const para = node(
+      "paragraph",
+      text("Un"),
+      text("do", "strong"),
+      text(" for "),
+      { type: "mention", attrs: { text: "@Dana Demo" } },
+      text(" now"),
+      { type: "emoji", attrs: { shortName: ":smile:" } },
+      text("please"),
+    );
+    expect(adfToText(para)).toBe("Undo for now please");
+  });
+
   it("tolerates null, undefined, and plain-string descriptions", () => {
     expect(adfToText(null)).toBe("");
     expect(adfToText(undefined)).toBe("");
