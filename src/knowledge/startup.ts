@@ -1,4 +1,5 @@
 import { KnowledgeService, IssueLookupOptions } from "./service";
+import { SourceHealth } from "./health";
 import { AppConfig } from "../config/config";
 import {
   ConfluenceSync,
@@ -36,6 +37,10 @@ export interface KnowledgeSourcesDeps {
   /** Injectable scheduler (tests). Defaults to an unref'd setInterval wrapper. */
   scheduler?: Scheduler;
   logger?: KnowledgeSourcesLogger;
+  /** Told when a source goes down or is back; defaults to a log line. */
+  alert?: (text: string) => void;
+  /** Clock for the "since" time (tests). */
+  now?: () => number;
 }
 
 export interface KnowledgeSourcesHandle {
@@ -160,6 +165,16 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
 
   const intervalMs = resolveIntervalMs(config);
 
+  const health = new SourceHealth(deps.alert ?? log, deps.now);
+  deps.knowledge.setSourceNotice(() => health.notice());
+  // A space typed by hand that is not configured does not mark the source.
+  const loadSpace = (sync: ConfluenceSync, space: string) =>
+    confluenceSpaces.includes(space)
+      ? health.track("Confluence", space, sync.syncSpace(space), (r) => r.pagesIndexed)
+      : sync.syncSpace(space);
+  const loadProject = (sync: JiraSync, project: string) =>
+    health.track("Jira", project, sync.syncProject(project), (r) => r.issuesIndexed);
+
   // ── Confluence ──────────────────────────────────────────────────────────
   const confluenceUrl = env.CONFLUENCE_URL ?? env.CONFLUENCE_BASE_URL;
   const email = env.CONFLUENCE_EMAIL;
@@ -187,7 +202,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       confluenceSpaces.push(...spaces);
       for (const space of spaces) {
         initialSyncs.push(
-          trackInitialSync(sync.syncSpace(space))
+          trackInitialSync(loadSpace(sync, space))
             .then((res) => log(`confluence:${space} indexed ${res.pagesIndexed} pages`))
             .catch((err) => {
               if (logger.error) logger.error(`Confluence initial sync failed for ${space}`, err);
@@ -196,7 +211,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
         );
         timers.push(
           scheduler(() => {
-            sync.syncSpace(space).catch((err) => {
+            loadSpace(sync, space).catch((err) => {
               if (logger.error) logger.error(`Confluence re-sync failed for ${space}`, err);
               else console.error(`Confluence re-sync failed for ${space}:`, err);
             });
@@ -221,7 +236,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
     jiraProjects.push(...projects);
     for (const project of projects) {
       initialSyncs.push(
-        trackInitialSync(sync.syncProject(project))
+        trackInitialSync(loadProject(sync, project))
           .then((res) => log(`jira:${project} indexed ${res.issuesIndexed} issues`))
           .catch((err) => {
             if (logger.error) logger.error(`Jira initial sync failed for ${project}`, err);
@@ -230,7 +245,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       );
       timers.push(
         scheduler(() => {
-          sync.syncProject(project).catch((err) => {
+          loadProject(sync, project).catch((err) => {
             if (logger.error) logger.error(`Jira re-sync failed for ${project}`, err);
             else console.error(`Jira re-sync failed for ${project}:`, err);
           });
@@ -276,7 +291,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
     try {
       const parts: string[] = [];
       for (const space of targets) {
-        const res = await sync.syncSpace(space);
+        const res = await loadSpace(sync, space);
         parts.push(`${space} (${res.pagesIndexed} pages)`);
       }
       return `Re-synced confluence: ${parts.join(", ")}`;
@@ -298,7 +313,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
         const sync = confluenceSync;
         let pages = 0;
         for (const space of confluenceSpaces) {
-          const res = await sync.syncSpace(space);
+          const res = await loadSpace(sync, space);
           pages += res.pagesIndexed;
         }
         parts.push(`confluence ${pages} pages`);
@@ -307,7 +322,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
         const sync = jiraSync;
         let issues = 0;
         for (const project of jiraProjects) {
-          const res = await sync.syncProject(project);
+          const res = await loadProject(sync, project);
           issues += res.issuesIndexed;
         }
         parts.push(`jira ${issues} issues`);
