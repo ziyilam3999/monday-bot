@@ -83,14 +83,14 @@ describe("outbox", () => {
     expect(again.alerts).toEqual([UNSURE, REFUSED, REFUSED]);
   });
 
-  it("puts a file back when Slack does not take it, goes on, and tells each reason once until a post goes through", async () => {
-    const errors = [...["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"].map(broken), { code: "slack_webapi_rate_limited_error" }, no("not_in_channel")];
-    const { box, posts, alerts } = await setup((n) => (n === 11 ? { ts: "1" } : Promise.reject(errors[(n - 1) % 5])));
+  it("puts a file back when Slack does not take it, goes on only after a no, and tells each reason once until a post goes through", async () => {
+    const errors = [1, 2].flatMap(() => [{ code: "slack_webapi_rate_limited_error" }, ...["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"].map(broken), no("not_in_channel")]);
+    const { box, posts, alerts } = await setup((n) => (n === 13 ? { ts: "1" } : Promise.reject(errors[(n - 1) % 5])));
     for (const id of ["a", "b"]) put(id);
     for (const _ of errors) await box.tick();
-    expect([posts.length, alerts.length, ls("new"), ls("unsure")]).toEqual([10, 5, ["a.json", "b.json"], []]);
+    expect([posts.length, alerts.length, ls("new"), ls("unsure")]).toEqual([12, 5, ["a.json", "b.json"], []]);
     await box.tick();
-    expect([ls("new"), alerts[5]]).toEqual([["b.json"], alerts[1]]);
+    expect([ls("new"), alerts[5]]).toEqual([["b.json"], alerts[3]]);
   });
 
   it("refuses a file that breaks a rule of the page, posts the next one, and tells of a file it cannot move", async () => {
@@ -133,6 +133,9 @@ describe("outbox", () => {
     expect(fs.readdirSync(dir)).toEqual([]);
     fs.chmodSync(dir, 0o700);
     fs.mkdirSync(path.join(dir, "sent"));
+    file("a-note.txt", '{"channel":"C1","ts":"1"}', "sent");
+    expect(await setup()).toMatchObject({ ready: false, alerts: ["outbox: off, a slip is damaged"] });
+    fs.rmSync(path.join(dir, "sent", "a-note.txt"));
     for (const slip of ["", "{}", '{"channel":"C1"}', '{"ts":"1"}', "null"]) {
       file("a.json", slip, "sent");
       expect(await setup()).toMatchObject({ ready: false, alerts: ["outbox: off, a slip is damaged"] });

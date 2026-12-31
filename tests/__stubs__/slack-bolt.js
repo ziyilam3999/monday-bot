@@ -91,7 +91,14 @@ const LogLevel = {
   DEBUG: "debug",
 };
 
-module.exports = { App: FakeApp, LogLevel };
+// webApi is the real client package, loaded on first use; a test points it at a local server.
+module.exports = {
+  App: FakeApp,
+  LogLevel,
+  get webApi() {
+    return require("@slack/web-api");
+  },
+};
 module.exports.App = FakeApp;
 module.exports.LogLevel = LogLevel;
 module.exports.default = { App: FakeApp, LogLevel };

@@ -55,6 +55,8 @@ export interface SlackAdapterOptions {
    * thrown/`null` augment leaves the reply unchanged.
    */
   askAugment?: (question: string) => Promise<AskAugmentResult | null>;
+  /** True for a thread that an outbox message began: a mention there gets one fixed line. */
+  isReportThread?: (channel: string, threadTs: string) => boolean;
 }
 
 export type AppFactory = (opts: ConstructorParameters<typeof App>[0]) => App;
@@ -69,6 +71,9 @@ export class SlackConfigError extends Error {
 const DEFAULT_FALLBACK_TEXT =
   "Sorry, I hit an error while looking that up. Please try again or check the bot logs.";
 
+export const REPORT_THREAD_TEXT =
+  "This is a test report. I cannot answer questions on it yet. Please ask the owner of the tests.";
+
 /**
  * Slack adapter — connects via Socket Mode and routes `app_mention` events plus
  * the `/ask` slash command to the injected knowledge service. Replies are
@@ -81,6 +86,7 @@ export class SlackAdapter {
   private readonly knowledgeService: AnswerProvider;
   private readonly adminService: AdminService;
   private readonly askAugment?: (question: string) => Promise<AskAugmentResult | null>;
+  private readonly isReportThread?: (channel: string, threadTs: string) => boolean;
   private readonly app: App;
 
   constructor(opts: SlackAdapterOptions) {
@@ -113,6 +119,7 @@ export class SlackAdapter {
     // #1386 — optional label-aware augment. Absent ⇒ today's behaviour (the
     // augment is never invoked, no defects block ever appended).
     this.askAugment = opts.askAugment;
+    this.isReportThread = opts.isReportThread;
 
     const factory: AppFactory = opts.appFactory ?? ((appOpts) => new App(appOpts));
     this.app = factory({
@@ -144,6 +151,15 @@ export class SlackAdapter {
       // Strip ALL <@U123456> mentions (leading and interior) so the question is clean.
       const question = text.replace(/<@[^>]+>/g, "").replace(/\s+/g, " ").trim();
       const threadTs: string | undefined = event.thread_ts ?? event.ts;
+
+      if (event.thread_ts && this.isReportThread?.(channel, event.thread_ts)) {
+        try {
+          await client?.chat?.postMessage?.({ channel, thread_ts: threadTs, text: REPORT_THREAD_TEXT });
+        } catch (err) {
+          logger.error?.("SlackAdapter report-thread reply failed:", errorText(err));
+        }
+        return;
+      }
 
       if (!question) {
         try {

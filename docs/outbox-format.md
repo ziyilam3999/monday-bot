@@ -8,6 +8,6 @@ A program on this computer writes a message into a folder. The bot posts it and 
 - **File:** a JSON object in UTF-8, at most 4096 bytes, with these five fields and no other: `v` (the number 1), `id` (as in the file name), `text`, `thread`, `also_channel`.
 - **`text`:** not blank, without `<`, `>`, `&` and `@`, and without a control character other than the line feed.
 - **`thread`:** `null`, or the id of an earlier message that is no reply itself: this one goes into its thread. `also_channel` is `true` to show a reply in the channel too, and `false` when `thread` is `null`.
-- **Order in a thread:** a reply waits while the earlier message is in `new` or `sending`. When that one has no slip and does not wait, the reply is posted in the channel on its own.
+- **Order in a thread:** a reply waits while the earlier message is in `new` or `sending`. When that one has no slip and does not wait, or went to another channel, the reply is posted in the channel on its own.
 - **Slip:** `sent/<id>.json` holds the five fields and `channel`, `ts` (the message number) and `at` (UTC).
 - **`unsure`:** it is not known whether the message arrived. It is not posted again. **`refused`:** the file breaks a rule of this page. It is not posted.
