@@ -577,6 +577,17 @@ describe("stripHtml entity coverage and ordering", () => {
     );
     expect(body).toBe("Undo redo downloaded abcdefghijk preview Setup login tick box head line left right p q cell row x y one two three see four five six seven eight");
   });
+
+  it("is quick on a long run of link targets, with and without a link body behind it", async () => {
+    const run = "<ri:user />".repeat(20_000);
+    const begun = Date.now();
+    expect(await fetchOne(`<p>log${run}out</p>`)).toBe("log out");
+    expect(await fetchOne(`<p>log${run}<ac:link-body>in</ac:link-body></p>`)).toBe("login");
+    expect(Date.now() - begun).toBeLessThan(1_000);
+    // Still parted: a target after a lone "<", before a line break, in capitals, before a link body with more in its tag.
+    const parted = "a<<ri:user />b c<ri:user />\n<ac:link-body>d e<RI:user /><ac:link-body>f g<ri:user /><ac:link-body x>h";
+    expect(await fetchOne(`<p>${parted}</p>`)).toBe("a b c d e f g h");
+  });
 });
 
 describe("buildConfluenceFetcher v2 space and page list", () => {
