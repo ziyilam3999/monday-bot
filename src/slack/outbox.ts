@@ -1,12 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { webApi } from "@slack/bolt";
+import { parseTelegramChatIds } from "../config/env";
 import { errorText } from "../errorText";
+import type { TelegramTransport } from "../telegram/transport";
 
 /** The folder and file rules are in docs/outbox-format.md. */
 const FOLDERS = ["new", "sending", "sent", "unsure", "refused"] as const;
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const TICK_MS = 30_000;
+/** Telegram takes at most 20 messages a minute in a group. */
+const COPIES_PER_LOOK = 5;
 const NOT_REACHED = ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"]; // from before a connection stood
 
 export type OutboxPost = { channel: string; text: string; thread_ts?: string; reply_broadcast?: boolean };
@@ -19,7 +23,11 @@ export interface OutboxOptions {
   channel: string;
   post: OutboxPoster;
   alert: (text: string) => void; // tells the operator
+  /** Sends a copy and gives its place. Left out: no copies. */
+  copy?: (text: string) => Promise<{ chat: number; message_id?: number }>;
 }
+
+type Copy = { text: string; copy: "waiting" | "trying" | "sent" | "failed"; chat?: number; message_id?: number };
 
 function parseMessage(file: string, id: string): { text: string; thread: string | null; also_channel: boolean } {
   const st = fs.lstatSync(file);
@@ -41,6 +49,7 @@ function parseMessage(file: string, id: string): { text: string; thread: string 
 /** Posts the files of the outbox folder to one channel. A message that may have arrived is not posted again. */
 export class Outbox {
   private readonly slips = new Map<string, { channel: string; ts: string; thread?: string | null }>();
+  private readonly copies = new Map<string, Copy>();
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
   private stopped = false;
@@ -48,7 +57,7 @@ export class Outbox {
 
   constructor(private readonly opts: OutboxOptions) {}
 
-  private at(folder: (typeof FOLDERS)[number], name = ""): string {
+  private at(folder: (typeof FOLDERS)[number] | "copied", name = ""): string {
     return path.join(this.opts.dir, folder, name);
   }
 
@@ -59,10 +68,18 @@ export class Outbox {
       const st = fs.lstatSync(this.opts.dir);
       if (!st.isDirectory() || (st.mode & 0o077) !== 0) return off("it is not a folder with mode 700");
       for (const f of FOLDERS) fs.mkdirSync(this.at(f), { recursive: true, mode: 0o700 });
+      if (this.opts.copy) fs.mkdirSync(this.at("copied"), { recursive: true, mode: 0o700 });
       for (const name of fs.readdirSync(this.at("sent")).filter((n) => !n.startsWith("."))) {
         const { channel, ts, thread } = JSON.parse(fs.readFileSync(this.at("sent", name), "utf8"));
         if (!name.endsWith(".json") || typeof channel !== "string" || typeof ts !== "string") return off("a slip is damaged");
         this.slips.set(name.slice(0, -5), { channel, ts, thread });
+      }
+      const copied = fs.existsSync(this.at("copied")) ? fs.readdirSync(this.at("copied")) : [];
+      for (const name of copied.filter((n) => !n.startsWith("."))) {
+        const c = JSON.parse(fs.readFileSync(this.at("copied", name), "utf8"));
+        const known = ["waiting", "trying", "sent", "failed"].includes(c.copy) && c.text && typeof c.text === "string";
+        if (!name.endsWith(".json") || !known) return off("a slip is damaged");
+        this.copies.set(name.slice(0, -5), c);
       }
       // Left by a stop in the middle of a post, or by a move that failed after it.
       for (const name of fs.readdirSync(this.at("sending"))) {
@@ -77,6 +94,7 @@ export class Outbox {
 
   start(): void {
     if (!this.prepare()) return;
+    console.log(`outbox: on, copy to Telegram ${this.opts.copy ? "on" : "off"}`);
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref();
     void this.tick();
@@ -94,9 +112,14 @@ export class Outbox {
     return [...this.slips.values()].some((s) => s.channel === channel && s.ts === threadTs);
   }
 
+  /** Is this Telegram message a copy that is noted as sent? */
+  ownsCopy(chat: number, messageId: number): boolean {
+    return [...this.copies.values()].some((c) => c.chat === chat && c.message_id === messageId);
+  }
+
   /** One look into the folder new. A call during a look gets that look. */
   tick(): Promise<void> {
-    this.running ??= this.takeAll().catch(this.broken).finally(() => (this.running = undefined));
+    this.running ??= this.takeAll().then(() => this.sendCopies()).catch(this.broken).finally(() => (this.running = undefined));
     return this.running;
   }
 
@@ -122,6 +145,8 @@ export class Outbox {
     if (msg.thread && FOLDERS.slice(0, 2).some((f) => fs.existsSync(this.at(f, `${msg.thread}.json`)))) return;
     const [parent, channel] = [this.slips.get(msg.thread ?? ""), this.opts.channel];
     const reply = parent?.channel === channel ? { thread_ts: parent.ts, reply_broadcast: msg.also_channel } : {};
+    if (this.opts.copy) for (const f of FOLDERS.slice(0, 2)) fs.accessSync(this.at(f), fs.constants.W_OK); // else it is not tried
+    if (this.opts.copy && !this.copies.has(id)) this.note(id, { text: msg.text, copy: "waiting" });
     fs.renameSync(this.at("new", name), this.at("sending", name));
     try {
       const { ts } = await this.opts.post({ channel, text: msg.text, ...reply });
@@ -138,6 +163,29 @@ export class Outbox {
       fs.renameSync(this.at("sending", name), this.at("new", name));
       this.failed(`outbox: Slack did not take a message (${why}), it is tried again`);
       return (err as { code?: string }).code !== "slack_webapi_platform_error";
+    }
+  }
+
+  private note(id: string, copy: Copy): void {
+    fs.writeFileSync(this.at("copied", `.${id}`), JSON.stringify(copy), { mode: 0o600 });
+    fs.renameSync(this.at("copied", `.${id}`), this.at("copied", `${id}.json`));
+    this.copies.set(id, copy);
+  }
+
+  /** Tries up to COPIES_PER_LOOK waiting copies, each noted before its try. A code of NOT_REACHED ends this; that copy waits. */
+  private async sendCopies(): Promise<void> {
+    const { copy } = this.opts;
+    const waiting = [...this.copies].filter(([, c]) => c.copy === "waiting").slice(0, COPIES_PER_LOOK);
+    for (const [id, c] of waiting) {
+      if (!copy || this.stopped) return;
+      this.note(id, { ...c, copy: "trying" });
+      const sent = (place: object) => this.note(id, { ...c, ...place, copy: "sent" });
+      const err = await copy(c.text).then(sent, (e: Error & { code?: string }) => e);
+      if (!err) continue;
+      const again = NOT_REACHED.includes(err.code ?? "");
+      this.note(id, { ...c, copy: again ? "waiting" : "failed" });
+      if (again) return;
+      this.opts.alert(`outbox: a copy to Telegram may not have arrived (${err.message}) and is not sent again`);
     }
   }
 
@@ -177,11 +225,29 @@ export function slackPoster(token: string, slackApiUrl?: string): OutboxPoster {
   return (msg) => client.chat.postMessage({ ...msg, unfurl_links: false } as webApi.ChatPostMessageArguments);
 }
 
+/** Sends to the chat OUTBOX_TELEGRAM_CHAT_ID, a person or a group (negative); undefined unless it is an allowed chat and a bot token is set. */
+export function telegramCopy(env: NodeJS.ProcessEnv, telegram: () => TelegramTransport): OutboxOptions["copy"] {
+  const wanted = env.OUTBOX_TELEGRAM_CHAT_ID?.trim();
+  if (!wanted) return undefined;
+  const chat = parseTelegramChatIds(env.TELEGRAM_ALLOWED_CHAT_IDS).find((id) => String(id) === wanted);
+  if (!chat || !env.TELEGRAM_BOT_TOKEN?.trim()) {
+    console.log("outbox: no copy to Telegram, OUTBOX_TELEGRAM_CHAT_ID is not an allowed chat or no Telegram bot is set up");
+    return undefined;
+  }
+  return async (text) => {
+    const transport = telegram();
+    const timer = setTimeout(() => transport.abortInFlight?.(), 30_000);
+    const sent = await transport.sendMessage(chat, text).finally(() => clearTimeout(timer));
+    return { chat, message_id: (sent as { message_id?: number } | undefined)?.message_id };
+  };
+}
+
 /** The outbox of the settings OUTBOX_DIR and OUTBOX_CHANNEL; undefined (off) unless both are good. */
 export function buildOutbox(opts: {
   env: NodeJS.ProcessEnv;
   post: OutboxPoster;
   alert: (text: string) => void;
+  copy?: OutboxOptions["copy"];
 }): Outbox | undefined {
   const dir = opts.env.OUTBOX_DIR?.trim();
   const channel = opts.env.OUTBOX_CHANNEL?.trim();
@@ -198,5 +264,5 @@ export function buildOutbox(opts: {
       console.log(`outbox: an alert failed: ${errorText(err)}`);
     }
   };
-  return new Outbox({ dir, channel, post: opts.post, alert });
+  return new Outbox({ dir, channel, post: opts.post, alert, copy: opts.copy });
 }

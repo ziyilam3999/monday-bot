@@ -18,11 +18,13 @@ export interface TgUpdate {
   message?: {
     chat: { id: number };
     text?: string;
+    reply_to_message?: { message_id: number; text?: string };
   };
 }
 
 export class TelegramTransportError extends Error {
-  constructor(message: string) {
+  /** `code`: the code of the cause of a failed fetch, such as ENOTFOUND, when it has one. */
+  constructor(message: string, readonly code?: string) {
     super(message);
     this.name = "TelegramTransportError";
   }
@@ -101,6 +103,7 @@ export class HttpTelegramTransport implements TelegramTransport {
     } catch (err) {
       throw new TelegramTransportError(
         `${method} failed: network error (${errorClassName(err)})`,
+        (err as { cause?: { code?: string } } | undefined)?.cause?.code,
       );
     }
     if (!response.ok) {
