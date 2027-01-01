@@ -65,13 +65,6 @@ function citationNumber(c: FormatterCitationInput): number {
   return 0;
 }
 
-/**
- * Sanitize a source/heading title for safe rendering inside a Slack mrkdwn
- * context line. Escapes Slack's required HTML chars (`& < >`, in that order)
- * and strips the emphasis/code chars (`* ~` and backtick) that break layout
- * when they appear unbalanced (e.g. a stray `**`). Underscore is left intact —
- * it is legitimate in filenames and only italicizes in matched pairs.
- */
 /** Slack reads `<...>` as a ping or a link, so outside text goes in escaped. */
 export function escapeSlack(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -118,7 +111,7 @@ function sanitizeTitle(s: string): string {
  *               space) still convert. The `**x**` rule is UNCHANGED (asterisk-bold
  *               has no identifier collision).
  *   - headings: a line `^#{1,6}\s+(.*)$` -> `*$1*` (per line; Slack has no headings).
- *   - links:    `[text](url)` -> `<url|text>`.
+ *   - links:    `[text](url)` -> `<url|text>`, for an http, https or mailto address.
  *   - bullets:  a line starting `- ` or `* ` -> `• ` + the item text.
  *
  * Intentionally LEFT ALONE (accepted v1 cosmetic misses):
@@ -151,10 +144,11 @@ export function markdownToMrkdwn(s: string): string {
       return line;
     })
     .join("\n")
+    // links: [text](url) -> <url|text> (a bare `[2]` citation has no `(...)`).
     // Only a web or mail address becomes a link: `(!channel)` would be a ping.
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)]+)\)/gi, "<$2|$1>")
-    // <https://...> stays a link.
-    .replace(/&lt;(https?:\/\/(?:(?!&[lg]t;)\S)+)&gt;/gi, "<$1>")
+    // <https://...> and <https://...|label> stay a link.
+    .replace(/&lt;((?:https?:\/\/|mailto:)(?:(?!&[lg]t;)[^\s|<>])+(?:\|(?:(?!&[lg]t;)[^\n<>])*)?)&gt;/gi, "<$1>")
     // bold+italic: ***x*** -> *x* (Slack has no combined mark). MUST run before the
     // **x** rule so the 2-star pass doesn't grab the inner pair. Also collapses a
     // heading-wrapped bold title (`# **Title**` -> `***Title***` -> `*Title*`).
