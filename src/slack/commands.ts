@@ -23,7 +23,7 @@ export interface AdminServiceStatus {
  */
 export interface AdminService {
   getStatus?(): AdminServiceStatus;
-  /** Trigger a Confluence sync. The result string (if any) is surfaced verbatim. */
+  /** Trigger a Confluence sync. The result string (if any) is surfaced with `& < >` escaped. */
   syncConfluence?(spaceKey?: string): Promise<string | void> | string | void;
   /** Re-index all Confluence pages and Jira issues. */
   reindex?(): Promise<string | void> | string | void;

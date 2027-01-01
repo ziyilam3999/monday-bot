@@ -14,7 +14,7 @@ function stripMrkdwn(s: string): string {
 
 /**
  * #3324 — undo the Slack escaping on citation titles at the Slack→Telegram
- * boundary. Slack's `sanitizeTitle` escapes `& < >` because Slack's API
+ * boundary, and on the answer body. Slack's `sanitizeTitle` escapes `& < >` because Slack's API
  * requires it (and Slack decodes on display); Telegram sends plain text with
  * no parse_mode, so nothing there ever decodes them and users saw raw
  * `&amp;`/`&lt;` in Sources lines. This is the exact inverse of that encode
