@@ -72,6 +72,18 @@ describe("outbox, a message for the operator alone", () => {
     expect(h.told).toEqual(Array(refused).fill(`4242 ${REFUSED}`));
   });
 
+  it("refuses a file that holds a field twice, and takes a text that looks like fields", async () => {
+    const h = setup(ok);
+    const raw = (id: string, tail: string) => fs.writeFileSync(path.join(dir, "new", `${id}.json`), `{"v":1,"id":"${id}","thread":null,"also_channel":false,${tail}}`);
+    raw("a", '"text":"x","to":"owner","to":"team"');
+    raw("b", '"text":"x","to":"team","to" : "owner"');
+    raw("c", '"text":"x","to":"owner","t\\u006f":"team"');
+    raw("d", '"text":":x \\"to\\":\\"team\\", \\\\","to":"owner"');
+    await h.box.tick();
+    expect([h.posts, h.copies, ls("refused")]).toEqual([[], [], ["a.json", "b.json", "c.json"]]);
+    expect(h.told).toEqual([...Array(3).fill(`4242 ${REFUSED}`), '4242 :x "to":"team", \\']);
+  });
+
   it("is sent when one way works, else goes to unsure, and the look goes on", async () => {
     const cases: Array<[Parameters<typeof setup>, string]> = [[[fail, ok], "sent"], [[ok, fail], "sent"], [[fail, fail], "unsure"], [[], "unsure"]];
     for (const [i, [ways, folder]] of cases.entries()) {
@@ -95,6 +107,28 @@ describe("outbox, a message for the operator alone", () => {
     fs.renameSync(path.join(dir, "unsure", "a-grey.json"), path.join(dir, "new", "a-grey.json")); // put back by hand
     await h.box.tick();
     expect([h.posts, h.copies, h.told.slice(1)]).toEqual([[], [], ["4242 text of a-grey"]]);
+  });
+
+  it("goes to unsure when neither way answers in 30 seconds, and when the slip cannot be written", async () => {
+    jest.useFakeTimers();
+    try {
+      const hang = () => new Promise(() => undefined);
+      const h = setup(hang, hang);
+      put("a-grey");
+      const look = h.box.tick();
+      await jest.advanceTimersByTimeAsync(29_999);
+      expect([ls("sending"), ls("unsure")]).toEqual([["a-grey.json"], []]);
+      await jest.advanceTimersByTimeAsync(1);
+      await look;
+      expect([ls("sending"), ls("unsure"), h.posts]).toEqual([[], ["a-grey.json"], []]);
+    } finally {
+      jest.useRealTimers();
+    }
+    const h = setup(ok);
+    fs.rmdirSync(path.join(dir, "sent"));
+    put("b-grey");
+    await h.box.tick();
+    expect([ls("sending"), ls("unsure"), h.told]).toEqual([[], ["a-grey.json", "b-grey.json"], ["4242 text of b-grey", `4242 ${UNSURE}`]]);
   });
 
   it("goes to unsure when the alert throws", async () => {

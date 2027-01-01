@@ -34,8 +34,12 @@ type Copy = { text: string; copy: "waiting" | "trying" | "sent" | "failed"; chat
 function parseMessage(file: string, id: string): Message {
   const st = fs.lstatSync(file);
   if (!ID.test(id) || !st.isFile() || st.size > 4096) throw new Error("name, kind or size");
-  const m = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file)));
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file));
+  const m = JSON.parse(raw);
+  // Of a field that is there twice JSON.parse takes the last one.
+  const names = (raw.match(/"(?:[^"\\]|\\.)*"(?:\s*:)?/g) ?? []).filter((s) => s.endsWith(":"));
   const ok =
+    names.length === 6 &&
     Object.keys(m).sort().join() === "also_channel,id,text,thread,to,v" &&
     m.v === 1 &&
     m.id === id &&
@@ -176,9 +180,12 @@ export class Outbox {
   /** For the operator alone: the ways of the alerts, no channel and no copy. */
   private async tell(name: string, msg: Message): Promise<void> {
     fs.renameSync(this.at("new", name), this.at("sending", name));
-    const sent = await new Promise<boolean>((done) => this.opts.alert(msg.text, done));
-    if (sent) this.slip(name, { ...msg, channel: "owner", ts: "" });
-    else this.unsure(name);
+    try {
+      if (!(await new Promise<boolean>((done) => this.opts.alert(msg.text, done)))) throw new Error("no way took it");
+      this.slip(name, { ...msg, channel: "owner", ts: "" });
+    } catch {
+      this.unsure(name);
+    }
   }
 
   private note(id: string, copy: Copy): void {
