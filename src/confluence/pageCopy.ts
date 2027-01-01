@@ -65,7 +65,6 @@ export class PageCopy {
   private readonly savedOrder = new Map<string, number>();
   /** Ids of the pages that Confluence gave last, per space. */
   private readonly fetched = new Map<string, Set<string>>();
-  /** Start order of that load, per space; an older load that is read later does not count as the last. */
   private readonly fetchedOrder = new Map<string, number>();
   /** Spaces whose copy was asked for; `restoring` ends with the last put-back or fill-in. */
   private readonly asked = new Set<string>();
@@ -159,6 +158,7 @@ export class PageCopy {
     this.inUse.set(saved.spaceKey, saved);
     const lacked = saved.pages.filter((p) => !this.isGiven(p.id) && this.opts.knowledge.getChunkCountForSource(`confluence:${p.id}`) === 0);
     const { pagesIndexed } = await this.index(saved.spaceKey, async () => lacked);
+    this.indexed.set(saved.spaceKey, new Set([...(this.indexed.get(saved.spaceKey) ?? []), ...lacked.map((p) => p.id)]));
     this.opts.log(`confluence:${saved.spaceKey} fills in ${pagesIndexed} saved pages from ${stamp(saved.readAt)}`);
   }
 

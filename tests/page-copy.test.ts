@@ -482,6 +482,43 @@ describe("saved Confluence pages", () => {
     expect(await sources()).toBe(next);
   });
 
+  it("saved pages that fill in while a newer good load ends leave at the next good load", async () => {
+    await start({ DEMO: ids(4) });
+    const ends: Array<(load: Load) => void> = [], slow = () => new Promise<Load>((resolve) => ends.push(resolve));
+    const state: State = { DEMO: slow() };
+    const h = await start(state, {}, { wait: false });
+    state.DEMO = slow();
+    const hand = h.sources.syncConfluence(), put = h.knowledge.indexConfluencePage.bind(h.knowledge);
+    let filled: () => void = () => undefined, read: () => void = () => undefined;
+    const fill = new Promise<void>((resolve) => (filled = resolve)), newer = new Promise<void>((resolve) => (read = resolve));
+    // Page 3 is the last one of the newer load, page 0 comes from the saved copy.
+    h.knowledge.indexConfluencePage = async (p) => { if (p.id === "3") await newer; if (p.id === "0" && p.body) await fill; await put(p); };
+    ends[1](["2", "3"]);
+    await h.settle();
+    h.cutShort.on = true;
+    ends[0](["2"]);
+    await h.settle();
+    h.cutShort.on = false;
+    read();
+    await hand;
+    filled();
+    await h.sources.ready;
+    await h.tick(["2", "3"]);
+    expect(await h.answer()).toBe("confluence:2,confluence:3");
+  });
+
+  it("the last list is kept per space: one that is read late still holds its page", async () => {
+    let end: (load: Load) => void = () => undefined;
+    const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)), OTHER: ["1", "2"] };
+    const h = await start(state, { CONFLUENCE_SPACES: "DEMO,OTHER" }, { wait: false });
+    await h.settle();
+    end(["1"]);
+    await h.sources.ready;
+    state.OTHER = ["2"];
+    await h.sources.syncConfluence("OTHER");
+    expect(await h.answer()).toBe("confluence:1,confluence:2");
+  });
+
   const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
   const text = JSON.stringify(good);
   const NOW = AT + 1000; // the clock after a first load
