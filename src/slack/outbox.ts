@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { webApi } from "@slack/bolt";
 import { parseTelegramChatIds } from "../config/env";
 import { errorText } from "../errorText";
-import type { Alert } from "../knowledge/alert";
+import { type Alert, withoutTicks } from "../knowledge/alert";
 import type { TelegramTransport } from "../telegram/transport";
 
 /** The folder and file rules are in docs/outbox-format.md. */
@@ -259,7 +259,7 @@ export function telegramCopy(env: NodeJS.ProcessEnv, telegram: () => TelegramTra
   return async (text) => {
     const transport = telegram();
     const timer = setTimeout(() => transport.abortInFlight?.(), 30_000);
-    const sent = await transport.sendMessage(chat, text).finally(() => clearTimeout(timer));
+    const sent = await transport.sendMessage(chat, withoutTicks(text)).finally(() => clearTimeout(timer));
     return { chat, message_id: (sent as { message_id?: number } | undefined)?.message_id };
   };
 }

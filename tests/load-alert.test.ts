@@ -42,6 +42,15 @@ describe("load alert", () => {
     expect(h.logs).toEqual(["alert: Telegram on, Slack on", "alert: down"]);
   });
 
+  it("goes to Telegram without backtick signs; Slack and the log keep them", async () => {
+    const h = setup(BOTH);
+    for (const text of ["commit `1a2b` is in", "```"]) h.alert(text);
+    await settle();
+    expect(h.telegram).toEqual([[4242, "commit 1a2b is in"], [4242, "```"]]);
+    expect(h.slack).toEqual([["U0FIXTURE", "commit `1a2b` is in"], ["U0FIXTURE", "```"]]);
+    expect(h.logs.slice(1)).toEqual(["alert: commit `1a2b` is in", "alert: ```"]);
+  });
+
   it("leaves out a group id, and a value that is not one member id", async () => {
     for (const bad of ["C0FIXTURE", "<U0FIXTURE", "U0FIXTURE,U1FIXTURE", "U0 fixture", "U"]) {
       const h = setup({ ...BOTH, TELEGRAM_ALLOWED_CHAT_IDS: "-100,0", ALERT_SLACK_USER_ID: bad });
