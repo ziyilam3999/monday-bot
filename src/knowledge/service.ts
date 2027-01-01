@@ -92,8 +92,8 @@ export interface IssueMeta {
  */
 function ticketState(meta: IssueMeta | undefined, when = ""): string {
   const open = meta?.statusCategory === "new" || meta?.statusCategory === "indeterminate";
-  // One line, without control signs, at most 60 signs.
-  const name = [...(meta?.status ?? "").replace(/[\s\p{C}]+/gu, " ").trim()].slice(0, 60).join("");
+  // One line, without control signs and the signs Slack reads as markup, at most 60 signs.
+  const name = [...(meta?.status ?? "").replace(/[\s\p{C}*~`]+/gu, " ").trim()].slice(0, 60).join("");
   return `${open ? "not finished, " : ""}${name ? `status${when}: ${name}` : "status not known"}`;
 }
 
@@ -411,9 +411,10 @@ export class KnowledgeService {
           const line = renderIssueFactsLine(key, facts.meta);
           if (line) factsLines.push(line);
           tellModel(key, facts.meta);
-          // The live status replaces the one of the last load.
+          // The live status replaces the one of the last load, unless Jira gave none.
+          const live = ticketState(facts.meta);
           for (const c of pinned) {
-            if (facts.meta && c.source === source) c.ticketState = ticketState(facts.meta);
+            if (live !== "status not known" && c.source === source) c.ticketState = live;
           }
         } else if (facts.status === "miss" || facts.status === "timeout") {
           metaFailLines.push(keyMetaFailLine(key));

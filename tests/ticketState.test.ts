@@ -69,6 +69,7 @@ it.each([
   ["text in place of the object", "Open", "status not known"],
   ["a name that is no text", status(7, "done"), "status not known"],
   ["a blank name", status(" \n", "new"), "not finished, status not known"],
+  ["a name of markup signs", status("*~`", "done"), "status not known"],
   ["no category", { name: "Open" }, "status at last load: Open"],
   ["a null category", { name: "Open", statusCategory: null }, "status at last load: Open"],
   ["line ends and control signs", status("\u0000A\r\nB\u2028C\u202eD ", "done"), "status at last load: A B C D"],
@@ -95,11 +96,16 @@ it("a named ticket takes its own live status, loaded or not, and has one line", 
   expect(telegram.match(/jira:DEMO-1 /g)).toHaveLength(1);
 });
 
-it("a named ticket keeps the loaded status when the live fetch fails", async () => {
-  const down = (async () => Promise.reject(new Error("down"))) as unknown as typeof fetch;
-  const { slack, model } = await ask([status("Open", "new")], "what is DEMO-1", down);
-  expect(slack["jira:DEMO-1"]).toBe(" · not finished, status at last load: Open");
-  expect(model["jira:DEMO-1"][0]).toBe(", ticket: not finished, status at last load: Open");
+const down = (async () => Promise.reject(new Error("down"))) as unknown as typeof fetch;
+it.each([
+  ["the live fetch fails", down, "not finished, status at last load: Open"],
+  ["Jira gives no field", jira({ key: "DEMO-1" }), "not finished, status at last load: Open"],
+  ["the live status is null", jira(ticket(1, null)), "not finished, status at last load: Open"],
+  ["the live status has no name but is open", jira(ticket(1, status(" ", "new"))), "not finished, status not known"],
+])("a named ticket keeps the loaded status unless Jira gives a live one: %s", async (_name, live, text) => {
+  const { slack, model } = await ask([status("Open", "new")], "what is DEMO-1", live);
+  expect(slack).toEqual({ "jira:DEMO-1": ` · ${text}` });
+  expect(model["jira:DEMO-1"][0]).toBe(`, ticket: ${text}`);
 });
 
 it("a page gets no status", async () => {
