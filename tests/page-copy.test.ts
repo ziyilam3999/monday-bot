@@ -428,9 +428,10 @@ describe("saved Confluence pages", () => {
 
   it("with no saved copy to judge by, a list of under half takes none out; one of half does", async () => {
     const h = await start({ DEMO: ids(6) });
-    for (const [given, docs] of [[2, 6], [3, 3], [2, 2]]) {
+    // One page named three times counts as one.
+    for (const [given, docs] of [[ids(2), 6], [["0", "0", "0"], 6], [ids(3), 3], [ids(2), 2]] as Array<[string[], number]>) {
       fs.unlinkSync(file());
-      await h.tick(ids(given));
+      await h.tick(given);
       expect(h.knowledge.getStatus().documentCount).toBe(docs);
     }
   });
@@ -460,6 +461,22 @@ describe("saved Confluence pages", () => {
     expect(h.knowledge.getStatus().documentCount).toBe(3);
     await h.tick(["1", "2"]);
     expect(await h.answer()).toBe("confluence:1,confluence:2");
+  });
+
+  it.each<[string, boolean, string[], string[], string]>([
+    ["a whole one, which is given", false, ["1", "2", "4", "5", "6"], ["1", "3"], "1,2,4,5,6"],
+    ["a cut-short one, the older one is given", true, ["1"], ["1", "3", "4"], "1,3,4"],
+  ])("two loads at once, the newer one is read first: %s", async (_n, cut, newer, older, given) => {
+    const ends: Array<(load: Load) => void> = [];
+    const h = await start({ DEMO: ["1", "3", "4"] });
+    for (let i = 0; i < 2; i++) await h.tick(new Promise<Load>((resolve) => ends.push(resolve)));
+    h.cutShort.on = cut;
+    ends[1](newer);
+    if (cut) await h.settle();
+    h.cutShort.on = false;
+    ends[0](older);
+    await h.settle();
+    expect((await h.answer()).replace(/^Note.*\n\n|confluence:/g, "")).toBe(given);
   });
 
   const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
