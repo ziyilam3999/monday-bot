@@ -7,7 +7,7 @@ import {
   ConfluenceFetcher,
   buildConfluenceFetcher,
 } from "../confluence/sync";
-import { PageCopy, defaultPagesDir, preparePagesDir } from "../confluence/pageCopy";
+import { PageCopy, Loaded, defaultPagesDir, preparePagesDir } from "../confluence/pageCopy";
 import { JiraSync, JiraFetcher, buildJiraFetcher, buildIssueFetcher } from "../jira/sync";
 
 /** Default periodic re-sync cadence: every 6 hours. */
@@ -174,9 +174,9 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
   const health = new SourceHealth(deps.alert ?? log, deps.now);
   deps.knowledge.setSourceNotice(() => [health.notice(), pageCopy?.notice()].filter(Boolean).join(" ") || undefined);
   // A space typed by hand that is not configured does not mark the source.
-  const loadSpace = (sync: ConfluenceSync, space: string) =>
+  const loadSpace = (sync: ConfluenceSync, space: string): Promise<Loaded> =>
     confluenceSpaces.includes(space)
-      ? health.track("Confluence", space, (pageCopy ?? sync).syncSpace(space), (r) => r.pagesIndexed)
+      ? health.track<Loaded>("Confluence", space, (pageCopy ?? sync).syncSpace(space), (r) => r.fault ?? r.pagesIndexed)
       : sync.syncSpace(space);
   const loadProject = (sync: JiraSync, project: string) =>
     health.track("Jira", project, sync.syncProject(project), (r) => r.issuesIndexed);
@@ -314,7 +314,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       const parts: string[] = [];
       for (const space of targets) {
         const res = await loadSpace(sync, space);
-        parts.push(`${space} (${res.pagesIndexed} pages)`);
+        parts.push(`${space} (${res.fault ?? `${res.pagesIndexed} pages`})`);
       }
       return `Re-synced confluence: ${parts.join(", ")}`;
     } catch (err) {

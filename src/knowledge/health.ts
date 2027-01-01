@@ -15,11 +15,13 @@ export class SourceHealth {
   ) {}
 
   /** Notes how one load ends; its result or error passes through. */
-  track<T>(source: SourceName, name: string, load: Promise<T>, count: (res: T) => number): Promise<T> {
+  track<T>(source: SourceName, name: string, load: Promise<T>, count: (res: T) => number | string): Promise<T> {
     const order = ++this.begun;
     return load.then(
       (res) => {
-        this.note(source, name, order, count(res), "0 loaded");
+        // A text in place of a count is a fault, with its reason.
+        const n = count(res);
+        this.note(source, name, order, typeof n === "number" ? n : 0, typeof n === "number" ? "0 loaded" : n);
         return res;
       },
       (err) => {
