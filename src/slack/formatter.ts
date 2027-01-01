@@ -148,7 +148,7 @@ export function markdownToMrkdwn(s: string): string {
     // Only a web or mail address becomes a link: `(!channel)` would be a ping.
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)]+)\)/gi, "<$2|$1>")
     // <https://...> and <https://...|label> stay a link.
-    .replace(/&lt;((?:https?:\/\/|mailto:)(?:(?!&[lg]t;)[^\s|])+(?:\|(?:(?!&[lg]t;)[^\n<>])*)?)&gt;/gi, "<$1>")
+    .replace(/&lt;((?:https?:\/\/|mailto:)(?:(?!&[lg]t;)[^\s|<>])+(?:\|(?:(?!&[lg]t;)[^\n<>])*)?)&gt;/gi, "<$1>")
     // bold+italic: ***x*** -> *x* (Slack has no combined mark). MUST run before the
     // **x** rule so the 2-star pass doesn't grab the inner pair. Also collapses a
     // heading-wrapped bold title (`# **Title**` -> `***Title***` -> `*Title*`).

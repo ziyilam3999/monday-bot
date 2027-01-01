@@ -39,6 +39,8 @@ describe("Slack text from outside pings nobody", () => {
       ["<https://a.invalid|a\nb>", "&lt;https://a.invalid|a\nb&gt;"],
       ["<https://|a>", "&lt;https://|a&gt;"],
       ["<https://a.invalid/[t](https://b.invalid)>", "&lt;https://a.invalid/<https://b.invalid|t>&gt;"],
+      ["[<https://a.invalid](https://b.invalid)y>", "<https://b.invalid|&lt;https://a.invalid>y&gt;"],
+      ["<https://a.invalid[t](https://b.invalid>)", "&lt;https://a.invalid<https://b.invalid&gt;|t>"],
       ["<https://a.invalid|see [t](https://b.invalid)>", "&lt;https://a.invalid|see <https://b.invalid|t>&gt;"],
     ]) {
       expect(markdownToMrkdwn(typed)).toBe(shown);
