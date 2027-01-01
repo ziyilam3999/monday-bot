@@ -20,7 +20,7 @@ afterEach(() => {
 
 const put = (id: string, thread: string | null = null) => {
   fs.mkdirSync(path.join(dir, "new"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "new", `${id}.json`), JSON.stringify({ v: 1, id, text: "x", thread, also_channel: false }));
+  fs.writeFileSync(path.join(dir, "new", `${id}.json`), JSON.stringify({ v: 1, id, text: "x", thread, also_channel: false, to: "team" }));
 };
 const ls = (folder: string) => fs.readdirSync(path.join(dir, folder));
 const build = (env: object, post: OutboxPoster = async () => ({}), alert = () => {}) => buildOutbox({ env: { ...env }, post, alert });

@@ -1,8 +1,9 @@
 # The outbox: test reports into a Slack channel
 
 Another program on the same computer hands finished messages to the bot through a folder. The bot posts them to one
-channel. [outbox-format.md](outbox-format.md) holds the rules for the folder and its files; the writing program keeps
-the same page and the same sample file (`tests/fixtures/outbox-sample.json`).
+channel, or sends them to the operator alone, as the field `to` says. [outbox-format.md](outbox-format.md) holds the
+rules for the folder and its files; the writing program keeps the same page and the same sample file
+(`tests/fixtures/outbox-sample.json`).
 
 ## Switch it on
 
@@ -12,7 +13,7 @@ the same page and the same sample file (`tests/fixtures/outbox-sample.json`).
 
 With neither value the outbox is off. With only one, or a value of another shape, it is off and one log line says so.
 
-To send a copy of each message to a Telegram chat too, set `OUTBOX_TELEGRAM_CHAT_ID` to one of the ids in
+To send a copy of each channel message to a Telegram chat too, set `OUTBOX_TELEGRAM_CHAT_ID` to one of the ids in
 `TELEGRAM_ALLOWED_CHAT_IDS` (a group has a negative id; each member of it can read the reports and ask the bot). With
 another id, or without `TELEGRAM_BOT_TOKEN`, there is no copy and one log line says so. A message tried only without the
 setting is not copied later. The load alert does not use this setting.
@@ -27,6 +28,9 @@ setting is not copied later. The load alert does not use this setting.
 - A file that breaks a rule of [outbox-format.md](outbox-format.md) goes to `refused` and is not posted.
 - The operator gets an alert, the same ways as the load alert in [telegram.md](telegram.md): for a file that goes to
   `unsure` or `refused`, and once per reason, until a post goes through, for trouble with Slack, a file or a folder.
+- **For the operator alone** (`to` is `owner`): the text goes the ways of the load alert in [telegram.md](telegram.md), not to the
+  channel and not to the copy chat. One way that works is enough. When none does in 30 seconds, or none is set up, the file goes to
+  `unsure`. Its text is also a line in the log of the bot.
 - While the outbox is on, a mention of the bot in the thread of a message that has a slip gets one fixed line and no search.
 - **Copy to Telegram:** the text of a file's first try with the setting on, sent at the end of that look, also when the try
   went wrong. Sending takes at most 30 seconds. When the address of Telegram is not found or the connection is refused, the

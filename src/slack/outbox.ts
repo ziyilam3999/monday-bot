@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { webApi } from "@slack/bolt";
 import { parseTelegramChatIds } from "../config/env";
 import { errorText } from "../errorText";
+import type { Alert } from "../knowledge/alert";
 import type { TelegramTransport } from "../telegram/transport";
 
 /** The folder and file rules are in docs/outbox-format.md. */
@@ -22,31 +23,33 @@ export interface OutboxOptions {
   dir: string;
   channel: string;
   post: OutboxPoster;
-  alert: (text: string) => void; // tells the operator
+  alert: Alert; // tells the operator
   /** Sends a copy and gives its place. Left out: no copies. */
   copy?: (text: string) => Promise<{ chat: number; message_id?: number }>;
 }
 
+type Message = { text: string; thread: string | null; also_channel: boolean; to: "team" | "owner" };
 type Copy = { text: string; copy: "waiting" | "trying" | "sent" | "failed"; chat?: number; message_id?: number };
 
-function parseMessage(file: string, id: string): { text: string; thread: string | null; also_channel: boolean } {
+function parseMessage(file: string, id: string): Message {
   const st = fs.lstatSync(file);
   if (!ID.test(id) || !st.isFile() || st.size > 4096) throw new Error("name, kind or size");
   const m = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file)));
   const ok =
-    Object.keys(m).sort().join() === "also_channel,id,text,thread,v" &&
+    Object.keys(m).sort().join() === "also_channel,id,text,thread,to,v" &&
     m.v === 1 &&
     m.id === id &&
     m.text.trim() !== "" &&
     !/[<>&@]|(?!\n)\p{Cc}/u.test(m.text) &&
     (m.thread === null || (typeof m.thread === "string" && ID.test(m.thread) && m.thread !== id)) &&
     typeof m.also_channel === "boolean" &&
-    !(m.also_channel && m.thread === null);
+    !(m.also_channel && m.thread === null) &&
+    (m.to === "team" || (m.to === "owner" && m.thread === null));
   if (!ok) throw new Error("fields");
   return m;
 }
 
-/** Posts the files of the outbox folder to one channel. A message that may have arrived is not posted again. */
+/** Posts the files of the outbox folder to one channel, or tells the operator alone. A message that may have arrived is not posted again. */
 export class Outbox {
   private readonly slips = new Map<string, { channel: string; ts: string; thread?: string | null }>();
   private readonly copies = new Map<string, Copy>();
@@ -132,7 +135,7 @@ export class Outbox {
   /** True when this look must end: Slack names a time to wait, its address is not found or the connection is refused. */
   private async take(name: string): Promise<boolean | void> {
     const id = name.endsWith(".json") ? name.slice(0, -5) : "";
-    let msg: ReturnType<typeof parseMessage>;
+    let msg: Message;
     try {
       msg = parseMessage(this.at("new", name), id);
       const used = FOLDERS.slice(1).some((f) => fs.existsSync(this.at(f, name)));
@@ -142,6 +145,7 @@ export class Outbox {
       this.opts.alert("outbox: a file broke the rules and was not posted, see the folder refused");
       return;
     }
+    if (msg.to !== "team") return this.tell(name, msg);
     if (msg.thread && FOLDERS.slice(0, 2).some((f) => fs.existsSync(this.at(f, `${msg.thread}.json`)))) return;
     const [parent, channel] = [this.slips.get(msg.thread ?? ""), this.opts.channel];
     const reply = parent?.channel === channel ? { thread_ts: parent.ts, reply_broadcast: msg.also_channel } : {};
@@ -152,10 +156,7 @@ export class Outbox {
       const { ts } = await this.opts.post({ channel, text: msg.text, ...reply });
       if (!ts) throw new Error("no message number");
       this.slips.set(id, { channel, ts, thread: msg.thread });
-      const slip = JSON.stringify({ ...msg, channel, ts, at: new Date().toISOString() });
-      fs.writeFileSync(this.at("sent", `.${name}`), slip, { mode: 0o600 });
-      fs.renameSync(this.at("sent", `.${name}`), this.at("sent", name));
-      fs.unlinkSync(this.at("sending", name));
+      this.slip(name, { ...msg, channel, ts });
       this.told.clear();
     } catch (err) {
       const why = notPosted(err);
@@ -164,6 +165,20 @@ export class Outbox {
       this.failed(`outbox: Slack did not take a message (${why}), it is tried again`);
       return (err as { code?: string }).code !== "slack_webapi_platform_error";
     }
+  }
+
+  private slip(name: string, data: object): void {
+    fs.writeFileSync(this.at("sent", `.${name}`), JSON.stringify({ ...data, at: new Date().toISOString() }), { mode: 0o600 });
+    fs.renameSync(this.at("sent", `.${name}`), this.at("sent", name));
+    fs.unlinkSync(this.at("sending", name));
+  }
+
+  /** For the operator alone: the ways of the alerts, no channel and no copy. */
+  private async tell(name: string, msg: Message): Promise<void> {
+    fs.renameSync(this.at("new", name), this.at("sending", name));
+    const sent = await new Promise<boolean>((done) => this.opts.alert(msg.text, done));
+    if (sent) this.slip(name, { ...msg, channel: "owner", ts: "" });
+    else this.unsure(name);
   }
 
   private note(id: string, copy: Copy): void {
@@ -246,7 +261,7 @@ export function telegramCopy(env: NodeJS.ProcessEnv, telegram: () => TelegramTra
 export function buildOutbox(opts: {
   env: NodeJS.ProcessEnv;
   post: OutboxPoster;
-  alert: (text: string) => void;
+  alert: Alert;
   copy?: OutboxOptions["copy"];
 }): Outbox | undefined {
   const dir = opts.env.OUTBOX_DIR?.trim();
@@ -257,11 +272,12 @@ export function buildOutbox(opts: {
     return undefined;
   }
   // An alert that throws would end the bot, in a look or at the start.
-  const alert = (text: string) => {
+  const alert: Alert = (text, done) => {
     try {
-      opts.alert(text);
+      opts.alert(text, done);
     } catch (err) {
       console.log(`outbox: an alert failed: ${errorText(err)}`);
+      done?.(false);
     }
   };
   return new Outbox({ dir, channel, post: opts.post, alert, copy: opts.copy });

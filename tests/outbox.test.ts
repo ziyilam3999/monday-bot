@@ -32,7 +32,7 @@ async function setup(answer: (n: number) => unknown = (n) => ({ ts: `1700.${n}` 
 
 describe("outbox", () => {
   it("posts the sample file that the writing program shares, and leaves a slip", async () => {
-    expect(createHash("sha256").update(SAMPLE).digest("hex")).toBe("e974429b271ecf8c33c1e9646fc99401dcd2797e73a6a7f7b8ae297440d45b55");
+    expect(createHash("sha256").update(SAMPLE).digest("hex")).toBe("c03da6f68898bd36b984b96c7f2493c57a84cd45c8e276bbdab6e4a2c136a686");
     const { box, posts, alerts } = await setup();
     file(`${RED.id}.json`, SAMPLE);
     file(".half", "{");
