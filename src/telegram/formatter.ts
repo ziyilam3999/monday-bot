@@ -38,14 +38,15 @@ function decodeSlackEntities(s: string): string {
  */
 export function renderTelegramReply(payload: QueryHandlerResult): string {
   const answer = payload?.fullText ?? payload?.text;
-  const body = stripMrkdwn(typeof answer === "string" ? answer : "");
+  // The answer is Slack-escaped; Telegram shows plain text.
+  const body = decodeSlackEntities(stripMrkdwn(typeof answer === "string" ? answer : ""));
   const citationLines: string[] = [];
   for (const block of payload?.blocks ?? []) {
     if (block.type !== "context") continue;
     for (const element of block.elements ?? []) {
       if (typeof element?.text === "string" && element.text.length > 0) {
         // #3324 — decode the Slack escapes on every context-element text as a
-        // class (source, heading, any future citation line), never the body.
+        // class (source, heading, any future citation line).
         citationLines.push(decodeSlackEntities(stripMrkdwn(element.text)));
       }
     }

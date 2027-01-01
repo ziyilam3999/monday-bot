@@ -9,6 +9,7 @@
  * pass `{}` or a minimal mock object — and never throw on missing methods.
  */
 import { renderSlackHelp } from "../capabilities";
+import { escapeSlack } from "./formatter";
 
 export interface AdminServiceStatus {
   documentCount: number;
@@ -190,7 +191,7 @@ export function formatJqlReply(reply: JqlReply): string {
   const lines: string[] = [];
   lines.push("*JQL:*");
   lines.push("```");
-  lines.push(reply.jql);
+  lines.push(escapeSlack(reply.jql));
   lines.push("```");
   const issues = Array.isArray(reply.issues) ? reply.issues : [];
   if (issues.length === 0) {
@@ -198,11 +199,11 @@ export function formatJqlReply(reply: JqlReply): string {
   } else {
     lines.push(`Matched ${issues.length} defect(s):`);
     for (const issue of issues) {
-      lines.push(issue.summary ? `• ${issue.key} — ${issue.summary}` : `• ${issue.key}`);
+      lines.push(escapeSlack(issue.summary ? `• ${issue.key} — ${issue.summary}` : `• ${issue.key}`));
     }
   }
   const warnings = Array.isArray(reply.warnings) ? reply.warnings : [];
-  for (const w of warnings) lines.push(`_${w}_`);
+  for (const w of warnings) lines.push(`_${escapeSlack(w)}_`);
   return lines.join("\n");
 }
 
@@ -254,10 +255,10 @@ export const syncConfluenceCommand: CommandHandler = async (service, arg) => {
   }
   try {
     const result = await service.syncConfluence(arg && arg.length > 0 ? arg : undefined);
-    if (typeof result === "string" && result.length > 0) return result;
+    if (typeof result === "string" && result.length > 0) return escapeSlack(result);
     return "Confluence sync triggered.";
   } catch (err) {
-    return `Confluence sync failed: ${(err as Error).message ?? "unknown error"}`;
+    return escapeSlack(`Confluence sync failed: ${(err as Error).message ?? "unknown error"}`);
   }
 };
 
@@ -271,10 +272,10 @@ export const reindexCommand: CommandHandler = async (service) => {
   }
   try {
     const result = await service.reindex();
-    if (typeof result === "string" && result.length > 0) return result;
+    if (typeof result === "string" && result.length > 0) return escapeSlack(result);
     return "Reindex triggered.";
   } catch (err) {
-    return `Reindex failed: ${(err as Error).message ?? "unknown error"}`;
+    return escapeSlack(`Reindex failed: ${(err as Error).message ?? "unknown error"}`);
   }
 };
 
@@ -295,7 +296,7 @@ export const jqlCommand: CommandHandler = async (service, question) => {
     const reply = await service.answerJql(q);
     return formatJqlReply(reply);
   } catch (err) {
-    return `JQL search failed: ${(err as Error).message ?? "unknown error"}`;
+    return escapeSlack(`JQL search failed: ${(err as Error).message ?? "unknown error"}`);
   }
 };
 
