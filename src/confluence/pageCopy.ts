@@ -65,9 +65,12 @@ export class PageCopy {
   private readonly savedOrder = new Map<string, number>();
   /** Ids of the pages that Confluence gave last, per space. */
   private readonly fetched = new Map<string, Set<string>>();
+  private readonly fetchedOrder = new Map<string, number>();
   /** Spaces whose copy was asked for; `restoring` ends with the last put-back or fill-in. */
   private readonly asked = new Set<string>();
   private restoring = Promise.resolve();
+  /** Ids that loads gave or a fill-in put back, per space; a good load that can take all of them out starts the list anew. */
+  private readonly indexed = new Map<string, Set<string>>();
   /** Saved copies in use, per space. */
   private readonly inUse = new Map<string, Saved>();
 
@@ -88,11 +91,17 @@ export class PageCopy {
     let whole = true;
     const res = await this.index(space, async () => {
       pages = await this.opts.fetcher.fetchPages(space, () => (whole = false));
-      if (pages.length > 0) this.fetched.set(space, new Set(pages.map((p) => p.id)));
+      if (pages.length > 0 && order > (this.fetchedOrder.get(space) ?? 0)) {
+        this.fetchedOrder.set(space, order);
+        this.fetched.set(space, new Set(pages.map((p) => p.id)));
+      }
       // The newer pages go in after the saved ones.
       await this.restoring;
       return pages;
     });
+    const before = this.indexed.get(space) ?? new Set<string>();
+    const ids = new Set(pages.map((p) => p.id));
+    this.indexed.set(space, new Set([...before, ...ids]));
     if (!whole) this.opts.log(`confluence:${space} page list cut short, pages not saved`);
     if (res.pagesIndexed === 0 || order < (this.savedOrder.get(space) ?? 0)) return res;
     const saved = this.read(space);
@@ -103,11 +112,16 @@ export class PageCopy {
     this.savedOrder.set(space, order);
     const kept = pages.map(({ id, title = "", body }) => ({ id, title, body }));
     this.save({ version: VERSION, site: this.opts.site, spaceKey: space, readAt, pages: kept });
-    const old = this.inUse.get(space)?.pages ?? [];
+    const old = new Set(this.inUse.get(space)?.pages.map((p) => p.id));
     this.inUse.delete(space);
+    // With no saved copy to judge by, a list of under half the pages of before takes out only those of a copy in use.
+    if (saved || ids.size * 2 >= before.size) {
+      before.forEach((id) => old.add(id));
+      this.indexed.set(space, new Set([...ids, ...(this.fetched.get(space) ?? [])]));
+    }
     const held = new Set([...this.inUse.values()].flatMap((s) => s.pages.map((p) => p.id)));
     // An empty body takes a page out of the index. One that Confluence gave, or that another copy in use holds, stays.
-    for (const { id } of old) if (id && !this.isGiven(id) && !held.has(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
+    for (const id of old) if (id && !ids.has(id) && !this.isGiven(id) && !held.has(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
     return res;
   }
 
@@ -144,6 +158,7 @@ export class PageCopy {
     this.inUse.set(saved.spaceKey, saved);
     const lacked = saved.pages.filter((p) => !this.isGiven(p.id) && this.opts.knowledge.getChunkCountForSource(`confluence:${p.id}`) === 0);
     const { pagesIndexed } = await this.index(saved.spaceKey, async () => lacked);
+    this.indexed.set(saved.spaceKey, new Set([...(this.indexed.get(saved.spaceKey) ?? []), ...lacked.map((p) => p.id)]));
     this.opts.log(`confluence:${saved.spaceKey} fills in ${pagesIndexed} saved pages from ${stamp(saved.readAt)}`);
   }
 

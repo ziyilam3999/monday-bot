@@ -396,6 +396,129 @@ describe("saved Confluence pages", () => {
     expect([h.alerts.slice(3), await h.answer()]).toEqual([["Confluence is loaded again, 1 pages."], "confluence:0"]);
   });
 
+  it("a page gone from a good load leaves a running bot; a cut or held list takes none out", async () => {
+    const h = await start({ DEMO: ids(5) });
+    const docs = () => h.knowledge.getStatus().documentCount;
+    await h.tick(ids(4));
+    expect(await h.answer()).toBe("confluence:0,confluence:1,confluence:2,confluence:3");
+    h.cutShort.on = true;
+    await h.tick(["0", "7"]);
+    expect(docs()).toBe(5);
+    h.cutShort.on = false;
+    await h.tick(ids(1));
+    await h.tick([]);
+    expect(docs()).toBe(5);
+    // Page 7 came with the cut load only.
+    await h.tick(ids(3));
+    expect(await h.answer()).toBe("confluence:0,confluence:1,confluence:2");
+    await h.tick(ids(1));
+    h.later(DAY);
+    await h.tick(ids(1));
+    expect(docs()).toBe(1);
+  });
+
+  it("a saved copy that agrees with the load lets many pages of cut loads go", async () => {
+    const h = await start({ DEMO: ids(2) });
+    h.cutShort.on = true;
+    await h.tick(ids(6));
+    h.cutShort.on = false;
+    await h.tick(ids(2));
+    expect(h.knowledge.getStatus().documentCount).toBe(2);
+  });
+
+  it("with no saved copy to judge by or in use, a list of under half takes none out; one of half does", async () => {
+    const h = await start({ DEMO: ids(6) });
+    // One page named three times counts as one.
+    for (const [given, docs] of [[ids(2), 6], [["0", "0", "0"], 6], [ids(3), 3], [ids(2), 2]] as Array<[string[], number]>) {
+      fs.unlinkSync(file());
+      await h.tick(given);
+      expect(h.knowledge.getStatus().documentCount).toBe(docs);
+    }
+  });
+
+  it("a page gone from a good load leaves also when the new copy cannot be written", async () => {
+    const h = await start({ DEMO: ids(4) });
+    fs.mkdirSync(`${file()}.tmp`);
+    await h.tick(ids(3));
+    expect([await h.answer(), savedIds()]).toEqual(["confluence:0,confluence:1,confluence:2", ids(4)]);
+  });
+
+  it("a page gone from a good load of the second of two spaces leaves too", async () => {
+    const state: State = { DEMO: ["1"], OTHER: ["2", "3"] };
+    const h = await start(state, { CONFLUENCE_SPACES: "DEMO,OTHER" });
+    state.OTHER = ["2"];
+    await h.sources.syncConfluence("OTHER");
+    expect(await h.answer()).toBe("confluence:1,confluence:2");
+  });
+
+  it("a page that a slow older load brought back leaves at the next good load", async () => {
+    let end: (load: Load) => void = () => undefined;
+    const h = await start({ DEMO: ["1", "2", "3"] });
+    await h.tick(new Promise<Load>((resolve) => (end = resolve)));
+    await h.tick(["1", "2"]);
+    end(["1", "2", "3"]);
+    await h.settle();
+    expect(h.knowledge.getStatus().documentCount).toBe(3);
+    await h.tick(["1", "2"]);
+    expect(await h.answer()).toBe("confluence:1,confluence:2");
+  });
+
+  it.each<[string, boolean, string[], string[], string, string]>([
+    ["a whole one, which is given", false, ["1", "2", "4", "5", "6"], ["1", "3"], "1,2,4,5,6", "1,2,4,5,6"],
+    ["a cut-short one, both are given until the next good load", true, ["1", "9"], ["1", "3", "4"], "1,3,4,9", "1,3,4"],
+  ])("two loads at once, the newer one is read first: %s", async (_n, cut, newer, older, given, next) => {
+    const ends: Array<(load: Load) => void> = [];
+    const h = await start({ DEMO: ["1", "3", "4"] });
+    for (let i = 0; i < 2; i++) await h.tick(new Promise<Load>((resolve) => ends.push(resolve)));
+    h.cutShort.on = cut;
+    ends[1](newer);
+    if (cut) await h.settle();
+    h.cutShort.on = false;
+    ends[0](older);
+    await h.settle();
+    const sources = async () => (await h.answer()).replace(/^Note.*\n\n|confluence:/g, "");
+    expect(await sources()).toBe(given);
+    await h.tick(cut ? older : newer);
+    expect(await sources()).toBe(next);
+  });
+
+  it("saved pages that fill in while a newer good load ends leave at the next good load", async () => {
+    await start({ DEMO: ids(4) });
+    const ends: Array<(load: Load) => void> = [], slow = () => new Promise<Load>((resolve) => ends.push(resolve));
+    const state: State = { DEMO: slow() };
+    const h = await start(state, {}, { wait: false });
+    state.DEMO = slow();
+    const hand = h.sources.syncConfluence(), put = h.knowledge.indexConfluencePage.bind(h.knowledge);
+    let filled: () => void = () => undefined, read: () => void = () => undefined;
+    const fill = new Promise<void>((resolve) => (filled = resolve)), newer = new Promise<void>((resolve) => (read = resolve));
+    // Page 3 is the last one of the newer load, page 0 comes from the saved copy.
+    h.knowledge.indexConfluencePage = async (p) => { if (p.id === "3") await newer; if (p.id === "0" && p.body) await fill; await put(p); };
+    ends[1](["2", "3"]);
+    await h.settle();
+    h.cutShort.on = true;
+    ends[0](["2"]);
+    await h.settle();
+    h.cutShort.on = false;
+    read();
+    await hand;
+    filled();
+    await h.sources.ready;
+    await h.tick(["2", "3"]);
+    expect(await h.answer()).toBe("confluence:2,confluence:3");
+  });
+
+  it("the last list is kept per space: one that is read late still holds its page", async () => {
+    let end: (load: Load) => void = () => undefined;
+    const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)), OTHER: ["1", "2"] };
+    const h = await start(state, { CONFLUENCE_SPACES: "DEMO,OTHER" }, { wait: false });
+    await h.settle();
+    end(["1"]);
+    await h.sources.ready;
+    state.OTHER = ["2"];
+    await h.sources.syncConfluence("OTHER");
+    expect(await h.answer()).toBe("confluence:1,confluence:2");
+  });
+
   const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
   const text = JSON.stringify(good);
   const NOW = AT + 1000; // the clock after a first load
