@@ -62,8 +62,8 @@ TELEGRAM_ALLOWED_CHAT_IDS=123456789
   discards the queued backlog.
 - **Load alert:** when Confluence or Jira goes down (a configured space or
   project cannot be loaded or gives nothing, or, with a folder for the saved
-  pages, a Confluence page list is cut short or, for the first 24 hours, has
-  under half the saved pages), and when that source is back,
+  pages, a Confluence page list is cut short or is held off for having under
+  half the saved pages), and when that source is back,
   Monday sends one message to the first private chat in
   `TELEGRAM_ALLOWED_CHAT_IDS`, and to `ALERT_SLACK_USER_ID` when that is set to
   a Slack member id. With neither way on it is a log line only. A fault that

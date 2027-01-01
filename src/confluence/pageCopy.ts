@@ -115,10 +115,10 @@ export class PageCopy {
     this.save({ version: VERSION, site: this.opts.site, spaceKey: space, readAt, pages: kept });
     const old = new Set(this.inUse.get(space)?.pages.map((p) => p.id));
     this.inUse.delete(space);
-    // With no saved copy to judge by, a list of under half the pages of before takes none of them out.
+    // With no saved copy to judge by, a list of under half the pages of before takes out only those of a copy in use.
     if (saved || ids.size * 2 >= before.size) {
       before.forEach((id) => old.add(id));
-      this.indexed.set(space, ids);
+      this.indexed.set(space, new Set([...ids, ...(this.fetched.get(space) ?? [])]));
     }
     const held = new Set([...this.inUse.values()].flatMap((s) => s.pages.map((p) => p.id)));
     // An empty body takes a page out of the index. One that Confluence gave, or that another copy in use holds, stays.

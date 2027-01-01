@@ -396,7 +396,7 @@ describe("saved Confluence pages", () => {
     expect([h.alerts.slice(3), await h.answer()]).toEqual([["Confluence is loaded again, 1 pages."], "confluence:0"]);
   });
 
-  it("a page gone from a whole list leaves a running bot; a cut or held list takes none out", async () => {
+  it("a page gone from a good load leaves a running bot; a cut or held list takes none out", async () => {
     const h = await start({ DEMO: ids(5) });
     const docs = () => h.knowledge.getStatus().documentCount;
     await h.tick(ids(4));
@@ -426,7 +426,7 @@ describe("saved Confluence pages", () => {
     expect(h.knowledge.getStatus().documentCount).toBe(2);
   });
 
-  it("with no saved copy to judge by, a list of under half takes none out; one of half does", async () => {
+  it("with no saved copy to judge by or in use, a list of under half takes none out; one of half does", async () => {
     const h = await start({ DEMO: ids(6) });
     // One page named three times counts as one.
     for (const [given, docs] of [[ids(2), 6], [["0", "0", "0"], 6], [ids(3), 3], [ids(2), 2]] as Array<[string[], number]>) {
@@ -436,14 +436,14 @@ describe("saved Confluence pages", () => {
     }
   });
 
-  it("a page gone from a whole list leaves also when the new copy cannot be written", async () => {
+  it("a page gone from a good load leaves also when the new copy cannot be written", async () => {
     const h = await start({ DEMO: ids(4) });
     fs.mkdirSync(`${file()}.tmp`);
     await h.tick(ids(3));
     expect([await h.answer(), savedIds()]).toEqual(["confluence:0,confluence:1,confluence:2", ids(4)]);
   });
 
-  it("a page gone from the second of two spaces leaves too", async () => {
+  it("a page gone from a good load of the second of two spaces leaves too", async () => {
     const state: State = { DEMO: ["1"], OTHER: ["2", "3"] };
     const h = await start(state, { CONFLUENCE_SPACES: "DEMO,OTHER" });
     state.OTHER = ["2"];
@@ -451,7 +451,7 @@ describe("saved Confluence pages", () => {
     expect(await h.answer()).toBe("confluence:1,confluence:2");
   });
 
-  it("a page that a slow older load brought back leaves at the next whole load", async () => {
+  it("a page that a slow older load brought back leaves at the next good load", async () => {
     let end: (load: Load) => void = () => undefined;
     const h = await start({ DEMO: ["1", "2", "3"] });
     await h.tick(new Promise<Load>((resolve) => (end = resolve)));
@@ -463,10 +463,10 @@ describe("saved Confluence pages", () => {
     expect(await h.answer()).toBe("confluence:1,confluence:2");
   });
 
-  it.each<[string, boolean, string[], string[], string]>([
-    ["a whole one, which is given", false, ["1", "2", "4", "5", "6"], ["1", "3"], "1,2,4,5,6"],
-    ["a cut-short one, the older one is given", true, ["1"], ["1", "3", "4"], "1,3,4"],
-  ])("two loads at once, the newer one is read first: %s", async (_n, cut, newer, older, given) => {
+  it.each<[string, boolean, string[], string[], string, string]>([
+    ["a whole one, which is given", false, ["1", "2", "4", "5", "6"], ["1", "3"], "1,2,4,5,6", "1,2,4,5,6"],
+    ["a cut-short one, both are given until the next good load", true, ["1", "9"], ["1", "3", "4"], "1,3,4,9", "1,3,4"],
+  ])("two loads at once, the newer one is read first: %s", async (_n, cut, newer, older, given, next) => {
     const ends: Array<(load: Load) => void> = [];
     const h = await start({ DEMO: ["1", "3", "4"] });
     for (let i = 0; i < 2; i++) await h.tick(new Promise<Load>((resolve) => ends.push(resolve)));
@@ -476,7 +476,10 @@ describe("saved Confluence pages", () => {
     h.cutShort.on = false;
     ends[0](older);
     await h.settle();
-    expect((await h.answer()).replace(/^Note.*\n\n|confluence:/g, "")).toBe(given);
+    const sources = async () => (await h.answer()).replace(/^Note.*\n\n|confluence:/g, "");
+    expect(await sources()).toBe(given);
+    await h.tick(cut ? older : newer);
+    expect(await sources()).toBe(next);
   });
 
   const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
