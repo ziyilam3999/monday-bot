@@ -69,7 +69,7 @@ export class PageCopy {
   /** Spaces whose copy was asked for; `restoring` ends with the last put-back or fill-in. */
   private readonly asked = new Set<string>();
   private restoring = Promise.resolve();
-  /** Ids that loads gave, per space; a good load that can take all of them out starts the list anew. */
+  /** Ids that loads gave or a fill-in put back, per space; a good load that can take all of them out starts the list anew. */
   private readonly indexed = new Map<string, Set<string>>();
   /** Saved copies in use, per space. */
   private readonly inUse = new Map<string, Saved>();
