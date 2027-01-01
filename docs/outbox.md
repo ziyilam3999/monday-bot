@@ -36,8 +36,8 @@ setting is not copied later. The load alert does not use this setting.
 - **Copy to Telegram:** the text of a file's first try with the setting on, sent at the end of that look, also when the try
   went wrong. Sending takes at most 30 seconds. When the address of Telegram is not found or the connection is refused, the
   copy waits for a later look with the copies behind it; after 5 copies in a look, or a stop of the bot, the others wait too.
-- Telegram gets a copy or an alert without the backtick signs of its text; a text of only those signs and blank space goes as it is.
 - After another failure, a lost answer too, a copy is not sent again. The operator gets one alert, unless a stop or Telegram cuts it.
+- Telegram gets a copy or an alert without the backtick signs of its text; a text of only those signs and blank space goes as it is.
 - `copied/<id>.json` holds the state: `waiting`, `sent`, `failed` or `trying` (also left by a stop in the middle, with no alert: the
   copy may be there). One with no text or an unknown state keeps the outbox off at the start. With the setting on, no new message is posted while `copied` cannot be written.
 - While the outbox is on, a text reply on Telegram to a copy in state `sent`, or to the fixed line, gets that line and no search.

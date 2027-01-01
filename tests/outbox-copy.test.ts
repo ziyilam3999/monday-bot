@@ -61,7 +61,7 @@ describe("outbox copy", () => {
     expect([ls("sent"), ls("copied")]).toEqual([["c.json"], ["a.json", "b.json", "re.json"]]);
   });
 
-  it("takes the backtick signs out of the copy alone, of one that waited too", async () => {
+  it("takes the backtick signs out of a copy, also one that waited, unless it has nothing else; the post and the slip keep them", async () => {
     const sent: string[] = [];
     const telegram = telegramCopy(ENV as NodeJS.ProcessEnv, () => ({ getUpdates: async () => [], sendMessage: async (_c, t) => void sent.push(t) }))!;
     file("copied/0-old.json", { text: "waited `1a2b`", copy: "waiting" });
@@ -70,9 +70,9 @@ describe("outbox copy", () => {
     const box = new Outbox({ dir, channel: "C0FIXTURE", post: async (m) => (posts.push(m.text), ok()), copy: telegram, alert: () => undefined });
     box.prepare();
     await box.tick();
-    const slip = JSON.parse(fs.readFileSync(path.join(dir, "sent", "a.json"), "utf8")).text;
-    expect([sent, posts, slip]).toEqual([["waited 1a2b", "commit 1a2b3c4 is in"], ["commit `1a2b3c4` is in"], "commit `1a2b3c4` is in"]);
-    const odd = [["no sign", "no sign"], ["one ` alone", "one  alone"], ["```\nthree\n```", "\nthree\n"], ["```", "```"], ["` \n `", "` \n `"]];
+    const kept = ["sent", "copied"].map((f) => JSON.parse(fs.readFileSync(path.join(dir, f, "a.json"), "utf8")).text);
+    expect([sent, ...posts, ...kept]).toEqual([["waited 1a2b", "commit 1a2b3c4 is in"], ...Array(3).fill("commit `1a2b3c4` is in")]);
+    const odd = [["*no* _sign_", "*no* _sign_"], ["one ` alone", "one  alone"], ["```\nthree\n```", "\nthree\n"], ["```", "```"], ["` \n `", "` \n `"]];
     sent.length = 0;
     for (const [text] of odd) await telegram(text);
     expect(sent).toEqual(odd.map(([, copy]) => copy));
