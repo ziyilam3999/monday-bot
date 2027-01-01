@@ -239,6 +239,23 @@ describe("saved Confluence pages", () => {
     expect(await both.answer()).toBe("confluence:2,confluence:3");
   });
 
+  it.each([
+    ["good", false, "confluence:2"],
+    ["cut-short", true, `Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`],
+  ])("the put-back stays out when the first load fails after a %s load by hand has ended", async (_n, cut, answer) => {
+    await start({ DEMO: ["1", "2"] });
+    // A folder in the way of the temp file: the old copy stays on disk after a good load too.
+    fs.mkdirSync(`${file()}.tmp`);
+    let end: (load: Load) => void = () => undefined;
+    const state: State = { DEMO: new Promise<Load>((resolve) => (end = resolve)) };
+    const h = await start(state, {}, { wait: false, cut });
+    state.DEMO = ["2"];
+    await h.sources.syncConfluence();
+    end(GONE);
+    await h.sources.ready;
+    expect([await h.answer(), h.logs.filter((l) => l.includes(" uses "))]).toEqual([answer, []]);
+  });
+
   it("a page that moved to another space stays as Confluence gave it", async () => {
     const env = { CONFLUENCE_SPACES: "DEMO,OTHER" };
     await start({ DEMO: ["1", "2"], OTHER: ["3"] }, env);
@@ -287,6 +304,15 @@ describe("saved Confluence pages", () => {
     await h.tick(["2"]);
     expect(await h.answer()).toBe(`Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`);
     expect(savedIds()).toEqual(["1", "2"]);
+  });
+
+  it("a cut-short list leaves the saved pages in use when their file is gone", async () => {
+    await start({ DEMO: ["1", "2"] });
+    const h = await start({ DEMO: GONE });
+    fs.unlinkSync(file());
+    h.cutShort.on = true;
+    await h.tick(["2"]);
+    expect(await h.answer()).toBe(`Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`);
   });
 
   const ids = (n: number) => [...Array(n).keys()].map(String);
