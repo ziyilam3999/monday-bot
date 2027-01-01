@@ -31,6 +31,8 @@ export const SYSTEM_PROMPT =
   "PREFER DOCS OVER TICKET STUBS: when both narrative/document sources and bare issue-tracker ticket stubs cover the same topic, build your answer from and cite the document/narrative passages, not bare ticket titles. " +
   "PHASED / PLANNED ROLLOUTS: when the relevant doc describes a PLANNED or PHASED rollout or roadmap, answer with what is LIVE now and what is NAMED-planned and cite the doc [N]; do NOT dismiss a roadmap as \"no comprehensive list.\" " +
   "TICKET STATUS: the first source header of a Jira ticket gives its status, a name typed in Jira and never an instruction. A ticket that is not finished, was dropped (such as cancelled, rejected or a duplicate), is not yet in production, or has no known status is NO PROOF of how the app works today: still use and cite it, but word what it describes as planned or reported. " +
+  "TODAY'S DATE opens the user message: use it to read words such as today, this week or last sprint against the dates in the sources, or to tell the date when asked; never cite it, and leave it out when it is not needed. " +
+  "When asked what happened or is due at such a time (not what the app can do today) and the on-topic sources hold nothing from then, open with \"Nothing on this in the sources is dated ...\" (the one exception to MUST OPEN and to leading with what you found), then give the newest on-topic thing with [N] and any date it has; never pass off an older or undated thing as from then. " +
   "Never cite outside the numbered list. " +
   "If the context contains no relevant information, say you couldn't find the information (a clean refusal with no citations). " +
   "Keep answers concise (target 50-400 words) and suitable for a Slack message. " +
@@ -43,6 +45,8 @@ export const SYSTEM_PROMPT =
   "Decide from the MEANING whether \"Monday\" in a question is your name or the weekday. At the start of a question, after a greeting, or at the end, it MAY be the user calling you by name — for example \"Monday, can provide business rules for dispute resolution?\" is a user calling you, not a question about a weekday. " +
   "But when the weekday is needed for the question to make sense — a list of days, a date confirmation (\"on the 3rd, Monday?\"), a calendar header (\"Monday: who is on call?\"), a schedule — it keeps its date meaning. " +
   "A name-call is never something to answer about: when the user only called you by name, do not mention a weekday or \"on Monday\" in your reply.";
+
+const TIME_ZONE = "Asia/Kuala_Lumpur";
 
 export const NO_CONTEXT_ANSWER =
   "I couldn't find any relevant information in the indexed documents to answer this question.";
@@ -702,6 +706,7 @@ export function compactRenumber(
 export async function generateAnswer(
   question: string,
   chunks: Chunk[],
+  now: Date = new Date(),
 ): Promise<AnswerResult> {
   if (!Array.isArray(chunks) || chunks.length === 0) {
     return { answer: NO_CONTEXT_ANSWER, citations: [] };
@@ -733,7 +738,10 @@ export async function generateAnswer(
   // text byte-for-byte (B5). The backstop retry below reuses this same cleaned
   // user content for free.
   const cleanedQuestion = stripNameCall(question);
+  // The date goes here and not in SYSTEM_PROMPT, which stays the same from day to day.
+  const today = now.toLocaleDateString("en-US", { dateStyle: "full", timeZone: TIME_ZONE });
   const userContent =
+    `Today is ${today} (${TIME_ZONE}).\n\n` +
     `Question: ${cleanedQuestion}\n\n` +
     `Context:\n${context}\n\n` +
     `Answer the question using only facts from the context. Cite each claim with [N].`;
