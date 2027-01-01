@@ -26,7 +26,7 @@ const file = (name: string, data: object) => {
   fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
   fs.writeFileSync(path.join(dir, name), JSON.stringify(data));
 };
-const put = (id: string) => file(`new/${id}.json`, { v: 1, id, text: `text of ${id}`, thread: null, also_channel: false, to: "team" });
+const put = (id: string, text = `text of ${id}`) => file(`new/${id}.json`, { v: 1, id, text, thread: null, also_channel: false, to: "team" });
 const ls = (folder: string) => fs.readdirSync(path.join(dir, folder));
 const state = (id: string) => JSON.parse(fs.readFileSync(path.join(dir, "copied", `${id}.json`), "utf8")).copy;
 const gone = Object.assign(new Error("x"), { code: "ENOTFOUND" });
@@ -59,6 +59,23 @@ describe("outbox copy", () => {
     put("c");
     await plain.box.tick();
     expect([ls("sent"), ls("copied")]).toEqual([["c.json"], ["a.json", "b.json", "re.json"]]);
+  });
+
+  it("takes the backtick signs out of a copy, also one that waited, unless it has nothing else; the post and the slip keep them", async () => {
+    const sent: string[] = [];
+    const telegram = telegramCopy(ENV as NodeJS.ProcessEnv, () => ({ getUpdates: async () => [], sendMessage: async (_c, t) => void sent.push(t) }))!;
+    file("copied/0-old.json", { text: "waited `1a2b`", copy: "waiting" });
+    put("a", "commit `1a2b3c4` is in");
+    const posts: string[] = [];
+    const box = new Outbox({ dir, channel: "C0FIXTURE", post: async (m) => (posts.push(m.text), ok()), copy: telegram, alert: () => undefined });
+    box.prepare();
+    await box.tick();
+    const kept = ["sent", "copied"].map((f) => JSON.parse(fs.readFileSync(path.join(dir, f, "a.json"), "utf8")).text);
+    expect([sent, ...posts, ...kept]).toEqual([["waited 1a2b", "commit 1a2b3c4 is in"], ...Array(3).fill("commit `1a2b3c4` is in")]);
+    const odd = [["*no* _sign_", "*no* _sign_"], ["one ` alone", "one  alone"], ["```\nthree\n```", "\nthree\n"], ["```", "```"], ["` \n `", "` \n `"]];
+    sent.length = 0;
+    for (const [text] of odd) await telegram(text);
+    expect(sent).toEqual(odd.map(([, copy]) => copy));
   });
 
   it("tells of a failed copy and does not send it again; the post is not touched", async () => {
@@ -143,7 +160,7 @@ describe("outbox copy", () => {
     const saved = { ...process.env };
     Object.assign(process.env, ENV, { SLACK_BOT_TOKEN: "bot-token-test-value", SLACK_APP_TOKEN: "app-token-test-value" });
     Object.assign(process.env, { OUTBOX_DIR: dir, OUTBOX_CHANNEL: "C0FIXTURE", MONDAY_TELEGRAM_ASK_LOG: path.join(dir, "asks") });
-    put("a");
+    put("a", "text of `a`");
     file("copied/0-old.json", { text: "x", copy: "sent", chat: -100, message_id: 3 });
     const none = async () => undefined;
     const run = async (chat: number, message_id?: number, text?: string) => {
