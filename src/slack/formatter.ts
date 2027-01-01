@@ -27,6 +27,7 @@ export interface SlackTextObject {
   type: "plain_text" | "mrkdwn";
   text: string;
   emoji?: boolean;
+  verbatim?: boolean;
 }
 
 export interface SlackSectionBlock {
@@ -55,13 +56,23 @@ const MAX_SECTION_TEXT = 2900; // Slack section text limit is 3000; leave headro
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max - 1) + "…"; // ellipsis
+  return s.slice(0, max - 1).replace(/&(?:a(?:mp?)?|[lg]t?)?$/, "") + "…"; // ellipsis, no half escape
 }
 
 function citationNumber(c: FormatterCitationInput): number {
   if (typeof c.num === "number") return c.num;
   if (typeof c.number === "number") return c.number;
   return 0;
+}
+
+/** Slack reads `<...>` as a ping or a link, so outside text goes in escaped. */
+export function escapeSlack(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** In a block Slack also reads a plain `@here`, unless `verbatim` is set (a bare address is then no link). */
+function mrkdwn(text: string): SlackTextObject {
+  return /(?<![a-z0-9])@/i.test(text) ? { type: "mrkdwn", text, verbatim: true } : { type: "mrkdwn", text };
 }
 
 /**
@@ -72,11 +83,7 @@ function citationNumber(c: FormatterCitationInput): number {
  * it is legitimate in filenames and only italicizes in matched pairs.
  */
 function sanitizeTitle(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/[*~`]/g, "");
+  return escapeSlack(s).replace(/[*~`]/g, "");
 }
 
 /**
@@ -104,7 +111,7 @@ function sanitizeTitle(s: string): string {
  *               space) still convert. The `**x**` rule is UNCHANGED (asterisk-bold
  *               has no identifier collision).
  *   - headings: a line `^#{1,6}\s+(.*)$` -> `*$1*` (per line; Slack has no headings).
- *   - links:    `[text](url)` -> `<url|text>`.
+ *   - links:    `[text](url)` -> `<url|text>`, for an http, https or mailto address.
  *   - bullets:  a line starting `- ` or `* ` -> `• ` + the item text.
  *
  * Intentionally LEFT ALONE (accepted v1 cosmetic misses):
@@ -116,7 +123,7 @@ function sanitizeTitle(s: string): string {
  *     identifier-skip above can't tell a legit single-word bold from a dunder).
  *     Accepted v1 cosmetic miss — the LLM emits `**bold**` for that, which still
  *     converts correctly.
- *   - `~strike~`, citation tokens like `[2]` (no parens -> not a link), plain text.
+ *   - `~strike~`, citation tokens like `[2]` (no parens -> not a link), plain text but for `& < >`.
  *
  * Known v1 LIMITATION: inline/fenced code spans are NOT masked, so a `**` inside
  * a `` `code` `` span IS converted. Acceptable for v1 (rare in answer bodies).
@@ -125,7 +132,9 @@ export function markdownToMrkdwn(s: string): string {
   if (typeof s !== "string") return s;
 
   // Per-line: headings and bullets operate on the raw line markers.
-  const out = s
+  const out = escapeSlack(s)
+    // A leading `>` stays a quote mark.
+    .replace(/^(?:&gt;)+/gm, (m) => ">".repeat(m.length / 4))
     .split("\n")
     .map((line) => {
       const heading = line.match(/^#{1,6}\s+(.*)$/);
@@ -136,7 +145,10 @@ export function markdownToMrkdwn(s: string): string {
     })
     .join("\n")
     // links: [text](url) -> <url|text> (a bare `[2]` citation has no `(...)`).
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "<$2|$1>")
+    // Only a web or mail address becomes a link: `(!channel)` would be a ping.
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)]+)\)/gi, "<$2|$1>")
+    // <https://...> and <https://...|label> stay a link.
+    .replace(/&lt;((?:https?:\/\/|mailto:)(?:(?!&[lg]t;)[^\s|<>])+(?:\|(?:(?!&[lg]t;)[^\n<>])*)?)&gt;/gi, "<$1>")
     // bold+italic: ***x*** -> *x* (Slack has no combined mark). MUST run before the
     // **x** rule so the 2-star pass doesn't grab the inner pair. Also collapses a
     // heading-wrapped bold title (`# **Title**` -> `***Title***` -> `*Title*`).
@@ -176,10 +188,7 @@ export function formatAnswer(input: FormatAnswerInput): SlackMessagePayload {
 
   blocks.push({
     type: "section",
-    text: {
-      type: "mrkdwn",
-      text: truncate(answer.length > 0 ? answer : "_(no answer)_", MAX_SECTION_TEXT),
-    },
+    text: mrkdwn(truncate(answer.length > 0 ? answer : "_(no answer)_", MAX_SECTION_TEXT)),
   });
 
   if (citations.length > 0) {
@@ -192,10 +201,7 @@ export function formatAnswer(input: FormatAnswerInput): SlackMessagePayload {
           ? ` — ${sanitizeTitle(c.heading)}`
           : "";
       const state = c.ticketState ? ` · ${sanitizeTitle(c.ticketState)}` : "";
-      return {
-        type: "mrkdwn",
-        text: `*[${n}]* ${sanitizeTitle(c.source)}${heading}${state}`,
-      };
+      return mrkdwn(`*[${n}]* ${sanitizeTitle(c.source)}${heading}${state}`);
     });
 
     // Slack caps a context block at 10 elements; chunk if needed.
@@ -261,7 +267,7 @@ export function formatAskDefectsBlocks(
     { type: "divider" },
     {
       type: "section",
-      text: { type: "mrkdwn", text: truncate(bodyLines.join("\n"), MAX_SECTION_TEXT) },
+      text: mrkdwn(truncate(bodyLines.join("\n"), MAX_SECTION_TEXT)),
     },
   ];
 }
