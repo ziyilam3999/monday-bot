@@ -191,10 +191,9 @@ describe("an owed all-clear over a restart", () => {
   function bot(env: Record<string, string> = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "faults-"));
     dirs.push(dir);
-    /** One run of the bot; `sent` is what its alerts report, undefined for a stop before the report. */
+    /** One run of the bot; `sent` is what its alerts report at once; with undefined the reports are kept for the test. */
     const start = async (state: State, sent?: boolean) => {
-      const got: string[] = [];
-      const reports: Array<(sent: boolean) => void> = [];
+      const [got, reports]: [string[], Array<(sent: boolean) => void>] = [[], []];
       const alert = (text: string, done?: (sent: boolean) => void) => {
         got.push(text);
         if (sent !== undefined) done?.(sent);
@@ -209,8 +208,7 @@ describe("an owed all-clear over a restart", () => {
     const b = bot();
     fs.writeFileSync(`${b.file}.tmp`, "left over");
     expect((await b.start({ DEMO: GONE() })).alerts).toEqual([DOWN]);
-    expect(fs.readFileSync(b.file, "utf8")).toBe('["Confluence"]');
-    expect(fs.statSync(b.file).mode & 0o777).toBe(0o600);
+    expect([fs.readFileSync(b.file, "utf8"), fs.statSync(b.file).mode & 0o777, fs.existsSync(`${b.file}.tmp`)]).toEqual(['["Confluence"]', 0o600, false]);
     expect((await b.start({ DEMO: GONE() }, true)).alerts).toEqual([DOWN]);
     const after = await b.start({ DEMO: 2 }, true);
     await after.tick();
@@ -222,10 +220,12 @@ describe("an owed all-clear over a restart", () => {
     const b = bot();
     await b.start({ DEMO: GONE() });
     const h = await b.start({ DEMO: GONE() }, true);
-    await h.tick({ DEMO: 2 });
-    await h.tick();
+    for (const DEMO of [GONE(), 2, 2]) await h.tick({ DEMO });
     expect(h.alerts).toEqual([DOWN, BACK]);
     expect((await b.start({ DEMO: 2 }, true)).alerts).toEqual([]);
+    fs.chmodSync(path.dirname(b.file), 0o755); // Refused from here on: no file is written.
+    expect((await b.start({ DEMO: GONE() })).alerts).toEqual([DOWN]);
+    expect([fs.readFileSync(b.file, "utf8"), fs.existsSync("@faults.json")]).toEqual(["[]", false]);
   });
 
   it("an all-clear that was not sent, or not known to be, comes at the next start", async () => {
@@ -239,19 +239,18 @@ describe("an owed all-clear over a restart", () => {
     expect((await b.start({ DEMO: 2 })).alerts).toEqual([]);
   });
 
-  it("a late report of an all-clear leaves the next fault owed", async () => {
+  it.each([GONE(), 2])("a late report of an all-clear leaves the next fault owed, the next load gives %p", async (next) => {
     const b = bot();
-    await b.start({ DEMO: GONE() });
-    const h = await b.start({ DEMO: 2 });
-    await h.tick({ DEMO: GONE() });
+    const h = await b.start({ DEMO: GONE() });
+    for (const DEMO of [2, GONE(), next]) await h.tick({ DEMO });
     h.reports[0](true);
     expect((await b.start({ DEMO: 2 })).alerts).toEqual([BACK]);
   });
 
   it("waits until each space and project of the source is read, and keeps the two sources apart", async () => {
-    const b = bot({ CONFLUENCE_SPACES: "DEMO,OTHER,DEMO", JIRA_PROJECTS: "PROJ,LATE" });
+    const b = bot({ CONFLUENCE_SPACES: "DEMO,OTHER,DEMO", JIRA_PROJECTS: "PROJ,LATE,PROJ" });
     await b.start({ DEMO: GONE(), OTHER: 1, PROJ: GONE(), LATE: 1 });
-    // Stopped in a second Confluence fault, before Jira was read.
+    // A second run that warned for Confluence again and was left before PROJ was read.
     void b.start({ DEMO: GONE(), OTHER: 1, PROJ: new Promise(() => undefined), LATE: 1 });
     await new Promise((r) => setTimeout(r, 50));
     const slow = new Promise<number>((resolve) => setTimeout(() => resolve(1), 50));
@@ -261,7 +260,7 @@ describe("an owed all-clear over a restart", () => {
   });
 
   it("a damaged file, or a folder in its place, counts as none and the bot still warns", async () => {
-    for (const text of ["", "{", "null", "7", "{}", '["confluence"]', '["Confl', "\0", undefined]) {
+    for (const text of ["", "{", "null", "7", "{}", '["confluence"]', '"Confluence"', '["Confl', "\0", undefined]) {
       const b = bot();
       if (text === undefined) fs.mkdirSync(b.file);
       else fs.writeFileSync(b.file, text);

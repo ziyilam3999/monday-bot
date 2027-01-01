@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Alert } from "./alert";
 
-/** Load health per source, kept in memory. Only the names of the sources that owe an all-clear are kept over a restart. */
+/** Load health per source, kept in memory. With a folder for the saved pages, the names of the sources that owe an all-clear are also written there. */
 export type SourceName = "Confluence" | "Jira";
 
 export const stamp = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
@@ -12,11 +12,11 @@ export class SourceHealth {
   /** Newest noted load per space or project: start order and count, 0 for a fault. */
   private readonly loads = new Map<SourceName, Map<string, { order: number; count: number }>>();
   private readonly downSince = new Map<SourceName, number>();
-  /** Sources with a fault and no all-clear known to be sent: what the file holds. */
-  private readonly owed = new Set<SourceName>();
-  /** Those of `owed` from before this start, until a load here settles them. */
+  /** Sources that warned and have no all-clear reported as sent yet, with the load that warned (0: an earlier run). Their names go in the file, if any. */
+  private readonly owed = new Map<SourceName, number>();
+  /** Those of `owed` from before this start, until this run warns or gives the all-clear. */
   private readonly before = new Set<SourceName>();
-  /** Number of spaces or projects to read before an all-clear from before this start goes out. */
+  /** Number of configured spaces or projects: with no warning in this run, an owed all-clear waits until each has been read. */
   readonly expected = new Map<SourceName, number>();
   private file?: string;
 
@@ -25,14 +25,14 @@ export class SourceHealth {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Keeps the owed all-clears in this folder, and takes up those of the run before. */
+  /** Keeps the names of the sources that owe an all-clear in this folder, and takes up those of an earlier run. */
   keepIn(dir: string): void {
     this.file = path.join(dir, "@faults.json");
     try {
       const kept = JSON.parse(fs.readFileSync(this.file, "utf8"));
       for (const source of ["Confluence", "Jira"] as const)
-        if (kept.includes(source)) [this.owed, this.before].forEach((set) => set.add(source));
-    } catch {} // No file, or a damaged one: nothing is owed.
+        if (Array.isArray(kept) && kept.includes(source)) this.before.add(source), this.owed.set(source, 0);
+    } catch {} // No file, or one that cannot be read or parsed: it counts as none.
   }
 
   private save(): void {
@@ -40,9 +40,9 @@ export class SourceHealth {
     const temp = `${this.file}.tmp`;
     try {
       fs.rmSync(temp, { force: true });
-      fs.writeFileSync(temp, JSON.stringify([...this.owed]), { mode: 0o600, flag: "wx" });
+      fs.writeFileSync(temp, JSON.stringify([...this.owed.keys()]), { mode: 0o600, flag: "wx" });
       fs.renameSync(temp, this.file);
-    } catch {} // Not kept: the warnings do not depend on it.
+    } catch {} // Not saved, the old file can stay: the warnings do not depend on it.
   }
 
   /** Notes how one load ends; its result or error passes through. */
@@ -86,16 +86,17 @@ export class SourceHealth {
     if (down) {
       const at = this.now();
       this.downSince.set(source, at);
-      // Does not wait for the report of the send, so a stop before it loses no all-clear.
-      this.owed.add(source);
+      // Saved before the warning goes out, so after a stop the next start can still give the all-clear.
+      this.owed.set(source, order);
       this.save();
       this.alert(`${source} load fault since ${stamp(at)}${why ? ` (${why})` : ""}.`);
     } else {
       this.downSince.delete(source);
       const total = counts.reduce((sum, n) => sum + n, 0);
+      const fault = this.owed.get(source);
       this.alert(`${source} is loaded again, ${total} ${source === "Jira" ? "issues" : "pages"}.`, (sent) => {
-        // An unsent one stays owed for the next start; so does one of a fault that began meanwhile.
-        if (!sent || this.downSince.has(source)) return;
+        // A report of no send, or one that comes after a newer fault began, does not settle what is owed.
+        if (!sent || this.owed.get(source) !== fault) return;
         this.owed.delete(source);
         this.save();
       });
