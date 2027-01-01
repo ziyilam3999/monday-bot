@@ -584,6 +584,9 @@ describe("stripHtml entity coverage and ordering", () => {
     expect(await fetchOne(`<p>log${run}out</p>`)).toBe("log out");
     expect(await fetchOne(`<p>log${run}<ac:link-body>in</ac:link-body></p>`)).toBe("login");
     expect(Date.now() - begun).toBeLessThan(1_000);
+    // Still parted: a target after a lone "<", before a line break, in capitals, before a link body with more in its tag.
+    const parted = "a<<ri:user />b c<ri:user />\n<ac:link-body>d e<RI:user /><ac:link-body>f g<ri:user /><ac:link-body x>h";
+    expect(await fetchOne(`<p>${parted}</p>`)).toBe("a b c d e f g h");
   });
 });
 

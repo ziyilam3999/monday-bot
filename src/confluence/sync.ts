@@ -193,7 +193,7 @@ function stripHtml(html: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     // A link target right before <ac:link-body> shows no text of its own, so it adds no space.
-    // The whole run is one match: a lookahead would try again from each target of a long run.
+    // The whole run is one match: a lookahead would try again from each target of a run with no link body.
     .replace(/(?:<\/?ri:[^>]*>)+(<ac:link-body>)?/g, (run, linkBody?: string) => linkBody ?? run)
     .replace(/<[^>]+>/g, (tag) => (INLINE_TAG.test(tag) ? "" : " "))
     .replace(/&nbsp;/gi, " ")
