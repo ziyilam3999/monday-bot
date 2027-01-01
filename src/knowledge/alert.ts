@@ -12,11 +12,14 @@ export interface AlertOptions {
   log?: (msg: string) => void;
 }
 
+/** `done` hears, when the sends have ended or run out of time, whether one is known to have gone out. */
+export type Alert = (text: string, done?: (sent: boolean) => void) => void;
+
 /**
  * The load alert: a log line, then Telegram and Slack, whichever is set up.
- * Neither send is awaited, so a slow or failed one holds back nothing.
+ * The call waits for neither send, so a slow or failed one holds back nothing but a caller that waits for `done`.
  */
-export function buildAlert(opts: AlertOptions): (text: string) => void {
+export function buildAlert(opts: AlertOptions): Alert {
   const { env } = opts;
   const log = opts.log ?? ((msg: string) => console.log(msg));
   // A positive id is a private chat. A group id is negative.
@@ -29,7 +32,7 @@ export function buildAlert(opts: AlertOptions): (text: string) => void {
   if (member && !slackUser) log("alert: ALERT_SLACK_USER_ID is not a member id, no Slack alert");
   log(`alert: Telegram ${chatId ? "on" : "off"}, Slack ${slackUser ? "on" : "off"}`);
 
-  const attempt = async (way: string, send: () => Promise<unknown>, abort?: () => void): Promise<void> => {
+  const attempt = async (way: string, send: () => Promise<unknown>, abort?: () => void): Promise<boolean> => {
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise((_, reject) => {
       timer = setTimeout(() => {
@@ -40,23 +43,24 @@ export function buildAlert(opts: AlertOptions): (text: string) => void {
     });
     try {
       await Promise.race([send(), limit]);
+      return true;
     } catch (err) {
       log(`alert: ${way} send failed: ${(err as Error)?.message}`);
+      return false;
     } finally {
       clearTimeout(timer);
     }
   };
 
-  return (text) => {
+  return (text, done) => {
     log(`alert: ${text}`);
+    const sends: Array<Promise<boolean>> = [];
     if (chatId) {
       let transport: TelegramTransport | undefined;
-      void attempt(
-        "Telegram",
-        async () => (transport = opts.telegram()).sendMessage(chatId, text),
-        () => transport?.abortInFlight?.(),
-      );
+      const send = async () => (transport = opts.telegram()).sendMessage(chatId, text);
+      sends.push(attempt("Telegram", send, () => transport?.abortInFlight?.()));
     }
-    if (slackUser) void attempt("Slack", () => opts.slackSend(slackUser, text));
+    if (slackUser) sends.push(attempt("Slack", () => opts.slackSend(slackUser, text)));
+    void Promise.all(sends).then((sent) => done?.(sent.includes(true)));
   };
 }

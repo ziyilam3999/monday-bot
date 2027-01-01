@@ -26,7 +26,7 @@ const file = (name: string, data: object) => {
   fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
   fs.writeFileSync(path.join(dir, name), JSON.stringify(data));
 };
-const put = (id: string) => file(`new/${id}.json`, { v: 1, id, text: `text of ${id}`, thread: null, also_channel: false });
+const put = (id: string) => file(`new/${id}.json`, { v: 1, id, text: `text of ${id}`, thread: null, also_channel: false, to: "team" });
 const ls = (folder: string) => fs.readdirSync(path.join(dir, folder));
 const state = (id: string) => JSON.parse(fs.readFileSync(path.join(dir, "copied", `${id}.json`), "utf8")).copy;
 const gone = Object.assign(new Error("x"), { code: "ENOTFOUND" });
@@ -44,7 +44,7 @@ describe("outbox copy", () => {
   it("sends the same text once, also when Slack says no or loses the answer, and not again after a new start", async () => {
     put("a");
     file("new/bad.json", {});
-    file("new/re.json", { v: 1, id: "re", text: "text of re", thread: "a", also_channel: false }); // waits for a
+    file("new/re.json", { v: 1, id: "re", text: "text of re", thread: "a", also_channel: false, to: "team" }); // waits for a
     for (const copies of [["text of a"], []]) {
       const refused = setup(() => Promise.reject(no), ok);
       await refused.box.tick();
