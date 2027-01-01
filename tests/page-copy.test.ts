@@ -216,7 +216,7 @@ describe("saved Confluence pages", () => {
     await h.sources.syncConfluence();
     end(GONE);
     await h.sources.ready;
-    expect(await h.answer()).toBe(`Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`);
+    expect([await h.answer(), h.logs.filter((l) => l.includes(" uses "))]).toEqual([`Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`, []]);
     // A load by hand is good while the saved pages go in.
     await start({ DEMO: ["1", "2"] });
     const late: State = { DEMO: GONE };
