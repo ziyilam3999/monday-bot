@@ -5,7 +5,7 @@ import { defaultPagesDir } from "../src/confluence/pageCopy";
 import { recordFeedbackToSink } from "../src/index";
 import { recordAsk } from "../src/telegram/askLog";
 
-// The objects that the source imports of node:fs and node:os read from.
+// The imports of node:fs and node:os in the source read from these two objects.
 const fs = require("node:fs") as typeof import("node:fs");
 const os = require("node:os") as typeof import("node:os");
 const SCRATCH = /^monday-bot-test-home-\w{6}$/;
@@ -13,7 +13,7 @@ const SCRATCH = /^monday-bot-test-home-\w{6}$/;
 describe("test run home folder", () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it("is a scratch folder for tests and for the programs they start", () => {
+  it("is a scratch folder for tests and for a program that inherits it", () => {
     expect(path.dirname(os.homedir())).toBe(os.tmpdir());
     expect(path.basename(os.homedir())).toMatch(SCRATCH);
     expect(execFileSync("bash", ["-c", 'printf %s "$HOME"']).toString()).toBe(os.homedir());
@@ -31,17 +31,18 @@ describe("test run home folder", () => {
     expect(inHome).toEqual([true, true, true]);
   });
 
-  it("drops the caller's bot settings and removes the scratch folder at the end", () => {
+  it("drops the caller's settings with the nine name starts and removes the scratch folder at the end", () => {
     const names = ["ALERT_A", "ANTHROPIC_A", "CONFLUENCE_A", "JIRA_A", "MONDAY_A", "OUTBOX_A", "REDEPLOY_A", "SLACK_A", "TELEGRAM_A"];
+    const kept = ["MY_MONDAY_A", "MONDAYS_A", "monday_a"];
     const show = `require("./jest.config.js");
       const home = require("node:os").homedir();
       require("node:fs").writeFileSync(home + "/left-over", "");
       console.log(JSON.stringify({ home, names: Object.keys(process.env) }));`;
-    const env = { PATH: process.env.PATH, HOME: "/nonexistent", MY_MONDAY_A: "x", ...Object.fromEntries(names.map((n) => [n, "x"])) };
+    const env = { PATH: process.env.PATH, HOME: "/nonexistent", ...Object.fromEntries([...names, ...kept].map((n) => [n, "x"])) };
     const out = execFileSync(process.execPath, ["-e", show], { cwd: path.join(__dirname, ".."), env, encoding: "utf8" });
     const seen = JSON.parse(out) as { home: string; names: string[] };
     expect(path.basename(seen.home)).toMatch(SCRATCH);
-    expect(seen.names).toContain("MY_MONDAY_A");
+    expect(seen.names).toEqual(expect.arrayContaining(kept));
     expect(seen.names.filter((n) => names.includes(n))).toEqual([]);
     expect(fs.existsSync(seen.home)).toBe(false);
   });
