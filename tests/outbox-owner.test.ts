@@ -79,9 +79,10 @@ describe("outbox, a message for the operator alone", () => {
     raw("b", '"text":"x","to":"team","to" : "owner"');
     raw("c", '"text":"x","to":"owner","t\\u006f":"team"');
     raw("d", '"text":":x \\"to\\":\\"team\\", \\\\","to":"owner"');
+    raw("e", '"text":"x\\"","to":"owner"');
     await h.box.tick();
     expect([h.posts, h.copies, ls("refused")]).toEqual([[], [], ["a.json", "b.json", "c.json"]]);
-    expect(h.told).toEqual([...Array(3).fill(`4242 ${REFUSED}`), '4242 :x "to":"team", \\']);
+    expect(h.told).toEqual([...Array(3).fill(`4242 ${REFUSED}`), '4242 :x "to":"team", \\', '4242 x"']);
   });
 
   it("is sent when one way works, else goes to unsure, and the look goes on", async () => {

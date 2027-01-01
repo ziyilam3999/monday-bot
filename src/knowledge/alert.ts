@@ -12,12 +12,12 @@ export interface AlertOptions {
   log?: (msg: string) => void;
 }
 
-/** `done` hears, when both sends have ended, whether one of them went out. */
+/** `done` hears, when the sends have ended or run out of time, whether one is known to have gone out. */
 export type Alert = (text: string, done?: (sent: boolean) => void) => void;
 
 /**
  * The load alert: a log line, then Telegram and Slack, whichever is set up.
- * Neither send is awaited, so a slow or failed one holds back nothing.
+ * The call waits for neither send, so a slow or failed one holds back nothing but a caller that waits for `done`.
  */
 export function buildAlert(opts: AlertOptions): Alert {
   const { env } = opts;

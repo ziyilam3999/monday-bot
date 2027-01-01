@@ -88,7 +88,7 @@ export class Outbox {
         if (!name.endsWith(".json") || !known) return off("a slip is damaged");
         this.copies.set(name.slice(0, -5), c);
       }
-      // Left by a stop in the middle of a post, or by a move that failed after it.
+      // Left by a stop in the middle of a send, or by a move that failed after it.
       for (const name of fs.readdirSync(this.at("sending"))) {
         if (this.slips.has(name.slice(0, -5))) fs.unlinkSync(this.at("sending", name));
         else this.unsure(name);
@@ -107,14 +107,14 @@ export class Outbox {
     void this.tick();
   }
 
-  /** Takes no further file and waits for the post under way. */
+  /** Takes no further file and waits for the message under way. */
   async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.timer);
     await this.running;
   }
 
-  /** Is this thread one that a message of the outbox began? */
+  /** Is this thread one that a post of the outbox in the channel began? */
   owns(channel: string, threadTs: string): boolean {
     return [...this.slips.values()].some((s) => s.channel === channel && s.ts === threadTs);
   }

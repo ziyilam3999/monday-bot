@@ -21,17 +21,18 @@ setting is not copied later. The load alert does not use this setting.
 ## What it does
 
 - It looks into `new` at the start and then each 30 seconds. A damaged slip or a stray file (no dot name) in `sent` at the start keeps it off.
-- When Slack says no, names a time to wait, its address is not found or the connection is refused, the file goes back to
+- For the channel: when Slack says no, names a time to wait, its address is not found or the connection is refused, the file goes back to
   `new` for the next look. After a no this look goes on; after the others it ends.
 - When the answer is lost or unclear (such as `internal_error`), after another network fault, or when the bot stopped midway, the file goes to `unsure`.
   Look in the channel: the message may be there. To post it again, put it into `new` with a new id, in the name and the field.
 - A file that breaks a rule of [outbox-format.md](outbox-format.md) goes to `refused` and is not posted.
 - The operator gets an alert, the same ways as the load alert in [telegram.md](telegram.md): for a file that goes to
   `unsure` or `refused`, and once per reason, until a post goes through, for trouble with Slack, a file or a folder.
-- **For the operator alone** (`to` is `owner`): the text goes the ways of the load alert in [telegram.md](telegram.md), not to the
-  channel and not to the copy chat. One way that works is enough. When none does in 30 seconds, or none is set up, the file goes to
-  `unsure`. Its text is also a line in the log of the bot.
-- While the outbox is on, a mention of the bot in the thread of a message that has a slip gets one fixed line and no search.
+- **For the operator alone** (`to` is `owner`): the text goes the ways of the load alert in [telegram.md](telegram.md), with no post
+  in the channel and no copy. One way that works is enough. When none works in 30 seconds or none is set up, the file goes to
+  `unsure`, not back to `new`. Look in those chats, not in the channel: the message may be there. Put into `new` again by hand, it
+  goes to the operator again. The text of each such message is also in the log of the bot.
+- While the outbox is on, a mention of the bot in the thread of a channel message that has a slip gets one fixed line and no search.
 - **Copy to Telegram:** the text of a file's first try with the setting on, sent at the end of that look, also when the try
   went wrong. Sending takes at most 30 seconds. When the address of Telegram is not found or the connection is refused, the
   copy waits for a later look with the copies behind it; after 5 copies in a look, or a stop of the bot, the others wait too.
