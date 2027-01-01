@@ -99,8 +99,8 @@ describe("the model is told the live state", () => {
   it.each([["state fetched", META, NOTE], ["control: no state fetched", undefined, ""]])("%s", async (_name, meta, note) => {
     const { answer, prompt } = await ask(meta);
     expect(prompt).toContain(
-      `[1] (source: jira:DEMO-1)\n${note && "DEMO-1" + note}indexed body\n\n[1] (source: jira:DEMO-1)\nsecond passage\n\n` +
-        `[2] (source: jira:DEMO-2)\n${note && "DEMO-2" + note}DEMO-2\n\nlive body\n\n`,
+      `[1] (source: jira:DEMO-1${meta ? ", ticket: status: Ready for test" : ""})\n${note && "DEMO-1" + note}indexed body\n\n[1] (source: jira:DEMO-1)\nsecond passage\n\n` +
+        `[2] (source: jira:DEMO-2, ticket: status${meta ? ": Ready for test" : " not known"})\n${note && "DEMO-2" + note}DEMO-2\n\nlive body\n\n`,
     );
     expect(prompt).not.toContain("Placeholder");
     expect(answer.split("Assignee: Pat Placeholder").length).toBe(meta ? 3 : 1);

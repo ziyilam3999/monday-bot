@@ -10,6 +10,8 @@ export interface Chunk {
   source: string;
   heading?: string;
   section?: string;
+  /** What the source line says about the state of a Jira ticket. */
+  ticketState?: string;
 }
 
 export interface SearchResult extends Chunk {

@@ -68,7 +68,7 @@ export interface LiveIssue {
 }
 
 /**
- * #3307 — live issue metadata. Display-safe values only: `assignee` is the
+ * #3307 — issue metadata, from a live fetch or (status only) from the load. Display-safe values only: `assignee` is the
  * tracker DISPLAY NAME (the Jira mapper reads `displayName` and nothing else,
  * so an email cannot reach an answer). `null` is an explicit tracker value —
  * unassigned / unresolved / priority not set — and renders as a plain wording;
@@ -77,11 +77,24 @@ export interface LiveIssue {
  */
 export interface IssueMeta {
   status?: string;
+  /** Jira's category key of the status, such as new, indeterminate or done. */
+  statusCategory?: string;
   assignee?: string | null;
   priority?: string | null;
   resolution?: string | null;
   /** Raw tracker timestamp (ISO); only its date part is rendered. */
   updated?: string;
+}
+
+/**
+ * What the source line of a ticket says about its state. Jira's category done can
+ * also hold cancelled tickets and ones that wait for a release, so the name is shown there too.
+ */
+function ticketState(meta: IssueMeta | undefined, when = ""): string {
+  const open = meta?.statusCategory === "new" || meta?.statusCategory === "indeterminate";
+  // One line, without control signs, asterisks, tildes and backticks, at most 60 signs.
+  const name = [...(meta?.status ?? "").replace(/[\s\p{C}*~`]+/gu, " ").trim()].slice(0, 60).join("");
+  return `${open ? "not finished, " : ""}${name ? `status${when}: ${name}` : "status not known"}`;
 }
 
 /** Read-only one-issue fetch seam for the #3299 live leg. */
@@ -230,6 +243,8 @@ export interface ConfluencePageInput {
   body: string;
   source?: string;
   spaceKey?: string;
+  /** Set for a Jira ticket: its status fields as loaded. */
+  ticket?: IssueMeta;
 }
 
 export interface ServiceStatus {
@@ -273,6 +288,7 @@ function toLlmChunk(result: SearchResult): LlmChunk {
   };
   if (result.heading !== undefined) out.heading = result.heading;
   if (result.section !== undefined) out.section = result.section;
+  if (result.ticketState !== undefined) out.ticketState = result.ticketState;
   return out;
 }
 
@@ -381,6 +397,7 @@ export class KnowledgeService {
           };
           if (c.heading !== undefined) chunk.heading = c.heading;
           if (c.section !== undefined) chunk.section = c.section;
+          if (c.ticketState !== undefined) chunk.ticketState = c.ticketState;
           pinned.push(chunk);
         }
         // #3307 — the pinned text is the 6-hourly indexed copy, but status is
@@ -394,6 +411,11 @@ export class KnowledgeService {
           const line = renderIssueFactsLine(key, facts.meta);
           if (line) factsLines.push(line);
           tellModel(key, facts.meta);
+          // The live state replaces the loaded one when Jira gives a name or an open category.
+          const live = ticketState(facts.meta);
+          for (const c of pinned) {
+            if (live !== "status not known" && c.source === source) c.ticketState = live;
+          }
         } else if (facts.status === "miss" || facts.status === "timeout") {
           metaFailLines.push(keyMetaFailLine(key));
         }
@@ -502,6 +524,7 @@ export class KnowledgeService {
         score: 1, // pinned by name, fetched live
       };
       if (issue && issue.summary) chunk.heading = issue.summary;
+      chunk.ticketState = ticketState(issue?.meta);
       return chunk;
     });
     // #3307 — the same single fetch carries the live metadata (if the fetcher
@@ -699,8 +722,10 @@ export class KnowledgeService {
     const section =
       typeof page.spaceKey === "string" && page.spaceKey.length > 0 ? page.spaceKey : undefined;
 
-    const passageChunks: IngestChunk[] = passages.map((passage) => {
-      const chunk: IngestChunk = { text: passage, source };
+    const state = page.ticket && ticketState(page.ticket, " at last load");
+    const passageChunks: IndexChunk[] = passages.map((passage) => {
+      const chunk: IndexChunk = { text: passage, source };
+      if (state) chunk.ticketState = state;
       if (heading !== undefined) chunk.heading = heading;
       if (section !== undefined) chunk.section = section;
       return chunk;

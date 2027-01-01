@@ -15,6 +15,7 @@ export interface FormatterCitationInput {
   number?: number;
   source: string;
   heading?: string;
+  ticketState?: string;
 }
 
 export interface FormatAnswerInput {
@@ -156,7 +157,7 @@ export function markdownToMrkdwn(s: string): string {
  * Layout:
  *   1. Section block — answer text (mrkdwn)
  *   2. Divider (only when there are citations)
- *   3. Context block — `[N] source` lines, one element per citation
+ *   3. Context block — `[N] source — heading · ticket state` lines, one element per citation
  */
 export function formatAnswer(input: FormatAnswerInput): SlackMessagePayload {
   if (!input || typeof input !== "object") {
@@ -190,9 +191,10 @@ export function formatAnswer(input: FormatAnswerInput): SlackMessagePayload {
         typeof c.heading === "string" && c.heading.length > 0
           ? ` — ${sanitizeTitle(c.heading)}`
           : "";
+      const state = c.ticketState ? ` · ${sanitizeTitle(c.ticketState)}` : "";
       return {
         type: "mrkdwn",
-        text: `*[${n}]* ${sanitizeTitle(c.source)}${heading}`,
+        text: `*[${n}]* ${sanitizeTitle(c.source)}${heading}${state}`,
       };
     });
 
