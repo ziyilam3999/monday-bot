@@ -102,7 +102,7 @@ it.each([
   ["Jira gives no field", jira({ key: "DEMO-1" }), "not finished, status at last load: Open"],
   ["the live status is null", jira(ticket(1, null)), "not finished, status at last load: Open"],
   ["the live status has no name but is open", jira(ticket(1, status(" ", "new"))), "not finished, status not known"],
-])("a named ticket keeps the loaded status unless Jira gives a live one: %s", async (_name, live, text) => {
+])("a named ticket keeps the loaded status unless Jira gives a live name or an open category: %s", async (_name, live, text) => {
   const { slack, model } = await ask([status("Open", "new")], "what is DEMO-1", live);
   expect(slack).toEqual({ "jira:DEMO-1": ` · ${text}` });
   expect(model["jira:DEMO-1"][0]).toBe(`, ticket: ${text}`);

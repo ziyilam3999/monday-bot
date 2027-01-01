@@ -111,7 +111,7 @@ test("a load indexes each bug field that holds text under its name, on every pag
   expect(s.fieldsAsked()).toEqual(Array(4).fill(`summary,description,comment,status,${IDS}`));
 });
 
-test("without these fields the search asks as before, and the defect triage read does not change", async () => {
+test("without these fields the search asks for the four fields alone, and the defect triage read does not change", async () => {
   const s = site(() => reply([{ id: "customfield_8", name: "Team" }]), { issues: [ticket("DEMO-1")] });
   expect(flat(await (await bot(s.fetchImpl)).load())).not.toContain("Actual Results");
   expect(s.fieldsAsked()).toEqual(["summary,description,comment,status"]);

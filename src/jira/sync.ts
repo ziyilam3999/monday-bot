@@ -2,7 +2,7 @@ import { KnowledgeService } from "../knowledge/service";
 import type { IssueMeta } from "../knowledge/service";
 
 /**
- * Jira sync: pulls issues (summary + description + comments) from a Jira project
+ * Jira sync: pulls issues (summary + description + comments + bug fields + status) from a Jira project
  * via the Atlassian REST API and routes each issue through
  * `KnowledgeService.indexConfluencePage` — the generic single-doc index path —
  * under a stable `jira:<KEY>` source so a re-sync replaces (rather than
@@ -28,7 +28,7 @@ export interface JiraIssue {
   /** Issue type name (`fields.issuetype.name`); omitted when absent. */
   issueType?: string;
   /**
-   * #3307 — live metadata (status/assignee/priority/resolution/updated),
+   * #3307 — metadata (status/assignee/priority/resolution/updated),
    * mapped ONLY when the fetch requested those fields (the one-issue fetcher
    * does; the knowledge-sync fetcher only the status, which goes to the source
    * line; the indexed body is unchanged). `assignee` is the DISPLAY NAME alone — the
@@ -270,8 +270,8 @@ async function fetchPaginatedIssues(
  * by the real Atlassian REST API. Constructed FROM the shared
  * `fetchPaginatedIssues` helper — it only parameterizes the JQL (`project=<KEY>`)
  * and `fields` (`summary,description,comment,status`, plus the site's bug fields); the auth + cursor loop are NOT
- * re-implemented here. The knowledge-sync URL contract (locked by
- * `tests/jira.test.ts`) asks for these four fields on a site without bug fields.
+ * re-implemented here. The knowledge-sync URL contract asks for these four fields on a
+ * site without bug fields (locked by `tests/key-lookup-meta.test.ts` and `tests/jira.bugFields.test.ts`).
  *
  * Not used by tests — tests inject a stub fetcher OR a fake `fetchImpl`. Exposed
  * so the scheduler / CLI can wire production usage in one line.
@@ -454,7 +454,7 @@ function toJiraIssue(raw: unknown, bugFields: BugField[]): JiraIssue | null {
     if (labels.length > 0) issue.labels = labels;
   }
   if (typeof fields.issuetype?.name === "string") issue.issueType = fields.issuetype.name;
-  // #3307 — live metadata, mapped ONLY for fields the fetch actually returned
+  // #3307 — metadata, mapped ONLY for fields the fetch actually returned
   // (`"x" in fields`): the knowledge-sync fetcher requests only the status,
   // which goes to the source line; the indexed body is unchanged. `null` is an
   // explicit tracker value (unassigned / unresolved / not set) and is KEPT;

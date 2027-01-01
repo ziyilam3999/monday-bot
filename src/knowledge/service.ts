@@ -68,7 +68,7 @@ export interface LiveIssue {
 }
 
 /**
- * #3307 — live issue metadata. Display-safe values only: `assignee` is the
+ * #3307 — issue metadata, from a live fetch or (status only) from the load. Display-safe values only: `assignee` is the
  * tracker DISPLAY NAME (the Jira mapper reads `displayName` and nothing else,
  * so an email cannot reach an answer). `null` is an explicit tracker value —
  * unassigned / unresolved / priority not set — and renders as a plain wording;
@@ -77,7 +77,7 @@ export interface LiveIssue {
  */
 export interface IssueMeta {
   status?: string;
-  /** Jira's category key of the status: new, indeterminate or done. */
+  /** Jira's category key of the status, such as new, indeterminate or done. */
   statusCategory?: string;
   assignee?: string | null;
   priority?: string | null;
@@ -87,12 +87,12 @@ export interface IssueMeta {
 }
 
 /**
- * What the source line of a ticket says about its state. Jira's category done also
- * holds cancelled tickets and ones that wait for a release, so the name is shown there too.
+ * What the source line of a ticket says about its state. Jira's category done can
+ * also hold cancelled tickets and ones that wait for a release, so the name is shown there too.
  */
 function ticketState(meta: IssueMeta | undefined, when = ""): string {
   const open = meta?.statusCategory === "new" || meta?.statusCategory === "indeterminate";
-  // One line, without control signs and the signs Slack reads as markup, at most 60 signs.
+  // One line, without control signs, asterisks, tildes and backticks, at most 60 signs.
   const name = [...(meta?.status ?? "").replace(/[\s\p{C}*~`]+/gu, " ").trim()].slice(0, 60).join("");
   return `${open ? "not finished, " : ""}${name ? `status${when}: ${name}` : "status not known"}`;
 }
@@ -411,7 +411,7 @@ export class KnowledgeService {
           const line = renderIssueFactsLine(key, facts.meta);
           if (line) factsLines.push(line);
           tellModel(key, facts.meta);
-          // The live status replaces the one of the last load, unless Jira gave none.
+          // The live state replaces the loaded one when Jira gives a name or an open category.
           const live = ticketState(facts.meta);
           for (const c of pinned) {
             if (live !== "status not known" && c.source === source) c.ticketState = live;

@@ -157,7 +157,7 @@ export function markdownToMrkdwn(s: string): string {
  * Layout:
  *   1. Section block — answer text (mrkdwn)
  *   2. Divider (only when there are citations)
- *   3. Context block — `[N] source` lines, one element per citation
+ *   3. Context block — `[N] source — heading · ticket state` lines, one element per citation
  */
 export function formatAnswer(input: FormatAnswerInput): SlackMessagePayload {
   if (!input || typeof input !== "object") {
