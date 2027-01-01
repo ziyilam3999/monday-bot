@@ -213,9 +213,12 @@ describe("saved Confluence pages", () => {
     const h = await start(state, {}, { wait: false });
     state.DEMO = ["2"];
     h.cutShort.on = true;
+    // The first load fails right after page 2 went in: no saved page and no note of a copy may come in then.
+    const put = h.knowledge.indexConfluencePage.bind(h.knowledge), seen: string[] = [];
+    h.knowledge.indexConfluencePage = async (p) => { await put(p); end(GONE); await h.settle(); seen.push(await h.answer()); };
     await h.sources.syncConfluence();
-    end(GONE);
     await h.sources.ready;
+    expect(seen[0]).toBe("Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete.\n\nconfluence:2");
     expect([await h.answer(), h.logs.filter((l) => l.includes(" uses "))]).toEqual([`Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`, []]);
     // A load by hand is good while the saved pages go in.
     await start({ DEMO: ["1", "2"] });
@@ -292,13 +295,11 @@ describe("saved Confluence pages", () => {
     await start({ DEMO: ["1", "2", "3", ""] });
     const h = await start({ DEMO: ["3"] }, {}, { cut: true });
     await h.tick(["3"]);
-    expect(h.alerts).toEqual(["Confluence load fault since 2030-01-02 03:04 UTC (1 loaded, 4 saved)."]);
-    expect(h.knowledge.getStatus().documentCount).toBe(3);
+    expect([h.alerts, h.knowledge.getStatus().documentCount]).toEqual([["Confluence load fault since 2030-01-02 03:04 UTC (1 loaded, 4 saved)."], 3]);
     h.cutShort.on = false;
     await h.tick(["2", "3"]);
     await h.tick(["2", "3"]);
-    expect(h.alerts.slice(1)).toEqual(["Confluence is loaded again, 2 pages."]);
-    expect(await h.answer()).toBe("confluence:2,confluence:3");
+    expect([h.alerts.slice(1), await h.answer()]).toEqual([["Confluence is loaded again, 2 pages."], "confluence:2,confluence:3"]);
     h.cutShort.on = true;
     await h.tick(["9"]);
     expect(h.alerts[2]).toContain("(1 loaded, 2 saved).");
@@ -314,8 +315,7 @@ describe("saved Confluence pages", () => {
   it("a load by hand waits while saved pages fill in", async () => {
     await start({ DEMO: ["1", "2", "3"] });
     const h = await start({ DEMO: ["3"] }, {}, { wait: false, cut: true });
-    const one = h.knowledge.indexConfluencePage.bind(h.knowledge);
-    const put: string[] = [];
+    const one = h.knowledge.indexConfluencePage.bind(h.knowledge), put: string[] = [];
     let hand: Promise<string> | undefined;
     h.knowledge.indexConfluencePage = async (p) => { if (p.id === "1") hand = h.sources.syncConfluence(); put.push(p.id); await one(p); };
     await h.sources.ready.then(() => hand);
@@ -337,8 +337,7 @@ describe("saved Confluence pages", () => {
     await start({ DEMO: ids(5) });
     const h = await start({ DEMO: ids(2) });
     expect(h.alerts).toEqual(["Confluence load fault since 2030-01-02 03:04 UTC (2 loaded, 5 saved; the saved pages it lacks are kept for 24 hours from the first such load)."]);
-    expect(h.knowledge.getStatus().documentCount).toBe(5);
-    expect(savedIds()).toHaveLength(5);
+    expect([h.knowledge.getStatus().documentCount, savedIds().length]).toEqual([5, 5]);
     expect(await h.sources.syncConfluence()).toContain("DEMO (2 loaded, 5 saved;");
     // 1 ms short of 24 hours after the first small load, then 24 hours.
     const near = await start({ DEMO: ids(1) }, {}, { from: AT + DAY - 1 });
@@ -368,8 +367,7 @@ describe("saved Confluence pages", () => {
     await h.tick([]);
     expect(savedIds()).toHaveLength(5);
     await h.tick(ids(1));
-    expect(h.alerts.slice(3)).toEqual(["Confluence is loaded again, 1 pages."]);
-    expect(await h.answer()).toBe("confluence:0");
+    expect([h.alerts.slice(3), await h.answer()]).toEqual([["Confluence is loaded again, 1 pages."], "confluence:0"]);
   });
 
   const good = { version: 1, site: "https://fixture.example.invalid", spaceKey: "DEMO", readAt: AT, pages: [page("1")] };
