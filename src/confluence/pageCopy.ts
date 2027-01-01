@@ -68,6 +68,8 @@ export class PageCopy {
   /** Spaces whose copy was asked for; `restoring` ends with the last put-back or fill-in. */
   private readonly asked = new Set<string>();
   private restoring = Promise.resolve();
+  /** Ids that loads put in the index, per space, since its last whole load. */
+  private readonly indexed = new Map<string, Set<string>>();
   /** Saved copies in use, per space. */
   private readonly inUse = new Map<string, Saved>();
 
@@ -93,6 +95,9 @@ export class PageCopy {
       await this.restoring;
       return pages;
     });
+    const before = this.indexed.get(space) ?? new Set<string>();
+    const ids = pages.map((p) => p.id);
+    this.indexed.set(space, new Set([...before, ...ids]));
     if (!whole) this.opts.log(`confluence:${space} page list cut short, pages not saved`);
     if (res.pagesIndexed === 0 || order < (this.savedOrder.get(space) ?? 0)) return res;
     const saved = this.read(space);
@@ -103,11 +108,16 @@ export class PageCopy {
     this.savedOrder.set(space, order);
     const kept = pages.map(({ id, title = "", body }) => ({ id, title, body }));
     this.save({ version: VERSION, site: this.opts.site, spaceKey: space, readAt, pages: kept });
-    const old = this.inUse.get(space)?.pages ?? [];
+    const old = new Set(this.inUse.get(space)?.pages.map((p) => p.id));
     this.inUse.delete(space);
+    // With no saved copy to judge by, a list of under half the pages of before takes none of them out.
+    if (saved || pages.length * 2 >= before.size) {
+      before.forEach((id) => old.add(id));
+      this.indexed.set(space, new Set(ids));
+    }
     const held = new Set([...this.inUse.values()].flatMap((s) => s.pages.map((p) => p.id)));
     // An empty body takes a page out of the index. One that Confluence gave, or that another copy in use holds, stays.
-    for (const { id } of old) if (id && !this.isGiven(id) && !held.has(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
+    for (const id of old) if (id && !this.isGiven(id) && !held.has(id)) await this.opts.knowledge.indexConfluencePage({ id, body: "" });
     return res;
   }
 
