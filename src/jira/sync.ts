@@ -11,7 +11,7 @@ import type { IssueMeta } from "../knowledge/service";
  * Mirrors `src/confluence/sync.ts`: the HTTP fetcher is injected so tests drive
  * the module without real network calls. Production wiring builds a fetcher
  * around `globalThis.fetch` targeting
- * `<baseUrl>/rest/api/3/search/jql?jql=project=<KEY>&fields=summary,description,comment`
+ * `<baseUrl>/rest/api/3/search/jql?jql=project=<KEY>&fields=summary,description,comment,status`
  * (plus the ids of the site's bug fields) and flips through pages via the `nextPageToken` cursor.
  */
 
@@ -30,8 +30,8 @@ export interface JiraIssue {
   /**
    * #3307 — live metadata (status/assignee/priority/resolution/updated),
    * mapped ONLY when the fetch requested those fields (the one-issue fetcher
-   * does; the knowledge-sync fetcher does not, so its issues carry no meta and
-   * the indexed body is unchanged). `assignee` is the DISPLAY NAME alone — the
+   * does; the knowledge-sync fetcher only the status, which goes to the source
+   * line; the indexed body is unchanged). `assignee` is the DISPLAY NAME alone — the
    * mapper never reads `emailAddress` or any other assignee property, so an
    * email cannot reach an answer.
    */
@@ -269,9 +269,9 @@ async function fetchPaginatedIssues(
  * Build a `JiraFetcher` for the KNOWLEDGE scope (all issues in a project) backed
  * by the real Atlassian REST API. Constructed FROM the shared
  * `fetchPaginatedIssues` helper — it only parameterizes the JQL (`project=<KEY>`)
- * and `fields` (`summary,description,comment`, plus the site's bug fields); the auth + cursor loop are NOT
+ * and `fields` (`summary,description,comment,status`, plus the site's bug fields); the auth + cursor loop are NOT
  * re-implemented here. The knowledge-sync URL contract (locked by
- * `tests/jira.test.ts`) is byte-identical to the pre-extraction behavior on a site without bug fields.
+ * `tests/jira.test.ts`) asks for these four fields on a site without bug fields.
  *
  * Not used by tests — tests inject a stub fetcher OR a fake `fetchImpl`. Exposed
  * so the scheduler / CLI can wire production usage in one line.
@@ -290,7 +290,7 @@ export function buildJiraFetcher(
     async fetchIssues(projectKey: string): Promise<JiraIssue[]> {
       return fetchPaginatedIssues(config, fetchImpl, {
         jql: `project=${projectKey}`,
-        fields: "summary,description,comment",
+        fields: "summary,description,comment,status",
         maxResults: 100,
         bugFields: await readBugFields(),
       });
@@ -307,10 +307,10 @@ export function buildJiraFetcher(
  * (honest-miss compatible), an HTTP error throws (the caller's time box +
  * honest-miss path handles it).
  *
- * #3307 — the field list is WIDENED beyond the sync's three (`status`,
- * `assignee`, `priority`, `resolution`, `updated` added to the SAME single GET)
+ * #3307 — the field list is WIDENED beyond the sync's four (`assignee`,
+ * `priority`, `resolution`, `updated` added to the SAME single GET)
  * so the caller can assemble a live facts line. Read-only, still maxResults 1;
- * the knowledge-sync fetcher above asks for none of these five (locked
+ * the knowledge-sync fetcher above asks for none of these four (locked
  * by `tests/key-lookup-meta.test.ts`).
  */
 export function buildIssueFetcher(
@@ -455,14 +455,18 @@ function toJiraIssue(raw: unknown, bugFields: BugField[]): JiraIssue | null {
   }
   if (typeof fields.issuetype?.name === "string") issue.issueType = fields.issuetype.name;
   // #3307 — live metadata, mapped ONLY for fields the fetch actually returned
-  // (`"x" in fields`): the knowledge-sync fetcher requests none of these five,
-  // so its issues carry no meta and the indexed body is unchanged. `null` is an
+  // (`"x" in fields`): the knowledge-sync fetcher requests only the status,
+  // which goes to the source line; the indexed body is unchanged. `null` is an
   // explicit tracker value (unassigned / unresolved / not set) and is KEPT;
   // `assignee` maps the DISPLAY NAME only — `emailAddress` (or any other
   // assignee property) is never read.
   const f = fields as Record<string, unknown>;
   const meta: IssueMeta = {};
-  if ("status" in f) meta.status = nameOf(f.status);
+  if ("status" in f) {
+    meta.status = nameOf(f.status);
+    const category = (f.status as { statusCategory?: { key?: unknown } } | null)?.statusCategory;
+    if (typeof category?.key === "string") meta.statusCategory = category.key;
+  }
   if ("assignee" in f) {
     if (f.assignee === null) {
       meta.assignee = null;
@@ -523,6 +527,7 @@ export class JiraSync {
           body,
           source: `jira:${issue.key}`,
           spaceKey: issue.projectKey ?? projectKey,
+          ticket: issue.meta ?? {},
         });
         issuesIndexed++;
       } catch (err) {

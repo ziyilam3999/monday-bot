@@ -108,13 +108,13 @@ test("a load indexes each bug field that holds text under its name, on every pag
   expect(second).not.toMatch(/result/i); // empty fields
   expect(s.calls[0].url).toBe("https://example.atlassian.net/rest/api/3/field");
   expect(s.calls[0].init.headers).toEqual(s.calls[1].init.headers);
-  expect(s.fieldsAsked()).toEqual(Array(4).fill(`summary,description,comment,${IDS}`));
+  expect(s.fieldsAsked()).toEqual(Array(4).fill(`summary,description,comment,status,${IDS}`));
 });
 
 test("without these fields the search asks as before, and the defect triage read does not change", async () => {
   const s = site(() => reply([{ id: "customfield_8", name: "Team" }]), { issues: [ticket("DEMO-1")] });
   expect(flat(await (await bot(s.fetchImpl)).load())).not.toContain("Actual Results");
-  expect(s.fieldsAsked()).toEqual(["summary,description,comment"]);
+  expect(s.fieldsAsked()).toEqual(["summary,description,comment,status"]);
   expect(warn).not.toHaveBeenCalled();
   const one = jira.buildIssueFetcher(CONFIG, s.fetchImpl);
   for (let i = 0; i < 2; i++) expect(await one.fetchIssue("DEMO-1")).not.toHaveProperty("bugTexts");

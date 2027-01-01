@@ -15,6 +15,7 @@ export interface FormatterCitationInput {
   number?: number;
   source: string;
   heading?: string;
+  ticketState?: string;
 }
 
 export interface FormatAnswerInput {
@@ -190,9 +191,10 @@ export function formatAnswer(input: FormatAnswerInput): SlackMessagePayload {
         typeof c.heading === "string" && c.heading.length > 0
           ? ` — ${sanitizeTitle(c.heading)}`
           : "";
+      const state = c.ticketState ? ` · ${sanitizeTitle(c.ticketState)}` : "";
       return {
         type: "mrkdwn",
-        text: `*[${n}]* ${sanitizeTitle(c.source)}${heading}`,
+        text: `*[${n}]* ${sanitizeTitle(c.source)}${heading}${state}`,
       };
     });
 

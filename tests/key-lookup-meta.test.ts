@@ -463,7 +463,7 @@ describe("fields lock (AC-9)", () => {
     const syncIssues = await syncFetcher.fetchIssues("DEMO");
     expect(syncIssues).toEqual([]); // empty page → no issues, no meta mapped
     expect(urls.length).toBe(1);
-    expect(fieldsParam(urls[0])).toBe("summary,description,comment");
+    expect(fieldsParam(urls[0])).toBe("summary,description,comment,status");
     expect(urls[0]).toContain("maxResults=100");
     expect(decodeURIComponent(urls[0])).toContain("project=DEMO");
 
