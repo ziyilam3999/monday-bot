@@ -48,8 +48,8 @@ it("sends the date with the second try too", async () => {
 it("says what the date is for, with an opening that is not taken for a refusal", async () => {
   expect(SYSTEM_PROMPT).toMatch(/use it to read words such as today, this week or last sprint against the dates in the sources, or to tell the date when asked; never cite it, and leave it out/);
   expect(SYSTEM_PROMPT).toMatch(/happened or is due at such a time \(not what the app can do today\) and .*never pass off an older or undated thing as from then/);
-  const opening = SYSTEM_PROMPT.match(/open with "([^"]+) \.\.\." \(the one exception to MUST OPEN\), then give the newest on-topic thing with \[N\] and any date it has;/)?.[1];
-  expect(opening).toBe("Nothing in the sources is dated");
+  const opening = SYSTEM_PROMPT.match(/open with "([^"]+) \.\.\." \(the one exception to MUST OPEN and to leading with what you found\), then give the newest on-topic thing with \[N\] and any date it has;/)?.[1];
+  expect(opening).toBe("Nothing on this in the sources is dated");
   const answer = `${opening} January 4, 2027. The newest is of December 14, 2026: the login test failed [1].`;
   stub.__setResponses([answer]);
   expect(await generateAnswer(QUESTION, chunks, AFTER)).toEqual({ answer, citations: [{ number: 1, source: "runs.txt" }] });
