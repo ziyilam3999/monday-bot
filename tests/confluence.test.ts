@@ -577,6 +577,14 @@ describe("stripHtml entity coverage and ordering", () => {
     );
     expect(body).toBe("Undo redo downloaded abcdefghijk preview Setup login tick box head line left right p q cell row x y one two three see four five six seven eight");
   });
+
+  it("is quick on a long run of link targets, with and without a link body behind it", async () => {
+    const run = "<ri:user />".repeat(20_000);
+    const begun = Date.now();
+    expect(await fetchOne(`<p>log${run}out</p>`)).toBe("log out");
+    expect(await fetchOne(`<p>log${run}<ac:link-body>in</ac:link-body></p>`)).toBe("login");
+    expect(Date.now() - begun).toBeLessThan(1_000);
+  });
 });
 
 describe("buildConfluenceFetcher v2 space and page list", () => {
