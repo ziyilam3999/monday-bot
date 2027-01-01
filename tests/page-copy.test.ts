@@ -216,7 +216,6 @@ describe("saved Confluence pages", () => {
     await h.sources.syncConfluence();
     end(GONE);
     await h.sources.ready;
-    // The hand load was cut short, so the saved page it lacks is filled in.
     expect(await h.answer()).toBe(`Note: I cannot fully read Confluence (since 2030-01-02 03:04 UTC), so this answer may be incomplete. ${FROM}\n\nconfluence:1,confluence:2`);
     // A load by hand is good while the saved pages go in.
     await start({ DEMO: ["1", "2"] });
@@ -290,22 +289,21 @@ describe("saved Confluence pages", () => {
   const ids = (n: number) => [...Array(n).keys()].map(String);
 
   it("a start with a cut-short list keeps all pages, warns with both counts and clears once", async () => {
-    await start({ DEMO: ["1", "2", "3"] });
+    await start({ DEMO: ["1", "2", "3", ""] });
     const h = await start({ DEMO: ["3"] }, {}, { cut: true });
     await h.tick(["3"]);
-    expect(h.alerts).toEqual(["Confluence load fault since 2030-01-02 03:04 UTC (1 loaded, 3 saved)."]);
+    expect(h.alerts).toEqual(["Confluence load fault since 2030-01-02 03:04 UTC (1 loaded, 4 saved)."]);
     expect(h.knowledge.getStatus().documentCount).toBe(3);
     h.cutShort.on = false;
     await h.tick(["2", "3"]);
     await h.tick(["2", "3"]);
     expect(h.alerts.slice(1)).toEqual(["Confluence is loaded again, 2 pages."]);
     expect(await h.answer()).toBe("confluence:2,confluence:3");
-    // A running bot, no saved page in use: the text of the cut load stays.
     h.cutShort.on = true;
     await h.tick(["9"]);
     expect(h.alerts[2]).toContain("(1 loaded, 2 saved).");
     expect(await h.answer()).toContain("confluence:2,confluence:3,confluence:9");
-    expect(h.logs.filter((l) => l.includes("fills in")).map((l) => l.split(" ")[3])).toEqual(["2", "0", "0"]);
+    expect(h.logs.filter((l) => l.includes("fill"))).toEqual([2, 0, 0].map((n) => `confluence:DEMO fills in ${n} saved pages from 2030-01-02 03:04 UTC`));
     // A page that the cut load gives as empty does not get its saved text back.
     await start({ DEMO: ["7"] });
     reply({ results: [{ id: "7", key: "DEMO" }], _links: { next: "/wiki/api/v2/more" } }, {});
@@ -333,24 +331,24 @@ describe("saved Confluence pages", () => {
   it("holds the copy against a list of under half its size for 24 hours, across restarts", async () => {
     await start({ DEMO: ids(5) });
     expect((await start({ DEMO: ids(3) })).alerts).toEqual([]);
-    // Exactly half is a good load; under half is not.
+    // Exactly half is a good load.
     await start({ DEMO: ids(6) });
     expect((await start({ DEMO: ids(3) })).alerts).toEqual([]);
     await start({ DEMO: ids(5) });
-    const h = await start({ DEMO: ids(2) }, {}, { from: AT + DAY });
-    expect(h.alerts).toEqual(["Confluence load fault since 2030-01-03 03:04 UTC (2 loaded, 5 saved; the shorter list is used after 24 hours)."]);
+    const h = await start({ DEMO: ids(2) });
+    expect(h.alerts).toEqual(["Confluence load fault since 2030-01-02 03:04 UTC (2 loaded, 5 saved; the saved pages it lacks are kept for 24 hours from the first such load)."]);
     expect(h.knowledge.getStatus().documentCount).toBe(5);
     expect(savedIds()).toHaveLength(5);
     expect(await h.sources.syncConfluence()).toContain("DEMO (2 loaded, 5 saved;");
     // 1 ms short of 24 hours after the first small load, then 24 hours.
-    const near = await start({ DEMO: ids(1) }, {}, { from: AT + 2 * DAY - 1 });
-    expect([near.alerts.length, savedIds().length]).toEqual([1, 5]);
+    const near = await start({ DEMO: ids(1) }, {}, { from: AT + DAY - 1 });
+    expect([near.alerts.length, savedIds().length, near.logs.includes("confluence:DEMO page list much shorter than the saved copy, copy kept")]).toEqual([1, 5, true]);
     await h.tick(ids(2));
-    const late = await start({ DEMO: ids(2) }, {}, { from: AT + 2 * DAY });
+    const late = await start({ DEMO: ids(2) }, {}, { from: AT + DAY });
     expect([late.alerts, savedIds(), late.knowledge.getStatus().documentCount]).toEqual([[], ids(2), 2]);
   });
 
-  it.each(["x", null, 0, AT + 2 * DAY])("a start time of %p in the copy starts the 24 hours anew", async (shortSince) => {
+  it.each(["x", null, 0, AT + 2 * DAY, String(AT), [AT]])("a start time of %p in the copy starts the 24 hours anew", async (shortSince) => {
     await start({ DEMO: ids(5) });
     fs.writeFileSync(file(), JSON.stringify({ ...JSON.parse(fs.readFileSync(file(), "utf8")), shortSince }));
     await start({ DEMO: ids(2) }, {}, { from: AT + DAY });
@@ -359,7 +357,7 @@ describe("saved Confluence pages", () => {
     expect(savedIds()).toEqual(ids(2));
   });
 
-  it("a running bot clears the warning when it takes the small list; a whole load starts the 24 hours anew", async () => {
+  it("a running bot clears the warning when it takes the small list; a load of full size resets the 24 hours", async () => {
     await start({ DEMO: ids(5) });
     const h = await start({ DEMO: ids(1) });
     await h.tick(ids(5));

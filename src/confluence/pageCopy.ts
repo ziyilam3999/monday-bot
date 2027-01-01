@@ -14,7 +14,7 @@ export const defaultPagesDir = (): string =>
 /** How long the copy is held against whole lists of under half its size, from the first such load. */
 const HOLD_MS = 24 * 60 * 60 * 1000;
 
-/** `fault` is set for a load that the saved copy stands in for; it holds the two counts. */
+/** `fault`, when set, marks a cut-short or held small load and holds the two counts. */
 export type Loaded = ConfluenceSyncResult & { fault?: string };
 
 type SavedPage = Pick<ConfluencePage, "id" | "title" | "body">;
@@ -25,7 +25,7 @@ interface Saved {
   spaceKey: string;
   readAt: number;
   pages: SavedPage[];
-  /** Start time of the first load much smaller than this copy. */
+  /** Start time of the first load with a whole list of under half the pages of this copy. */
   shortSince?: number;
 }
 
@@ -65,7 +65,7 @@ export class PageCopy {
   private readonly savedOrder = new Map<string, number>();
   /** Ids of the pages that Confluence gave last, per space. */
   private readonly fetched = new Map<string, Set<string>>();
-  /** Spaces whose copy was asked for; `restoring` ends with the last put-back. */
+  /** Spaces whose copy was asked for; `restoring` ends with the last put-back or fill-in. */
   private readonly asked = new Set<string>();
   private restoring = Promise.resolve();
   /** Saved copies in use, per space. */
@@ -98,7 +98,7 @@ export class PageCopy {
     const saved = this.read(space);
     if (!whole || (saved && this.heldBack(pages.length, saved, readAt))) {
       if (saved) await (this.restoring = this.restoring.then(() => this.fillIn(saved)));
-      return { ...res, fault: `${pages.length} loaded, ${saved?.pages.length ?? 0} saved${whole ? "; the shorter list is used after 24 hours" : ""}` };
+      return { ...res, fault: `${pages.length} loaded, ${saved?.pages.length ?? 0} saved${whole ? "; the saved pages it lacks are kept for 24 hours from the first such load" : ""}` };
     }
     this.savedOrder.set(space, order);
     const kept = pages.map(({ id, title = "", body }) => ({ id, title, body }));
@@ -131,7 +131,7 @@ export class PageCopy {
   /** True for a whole list of under half the saved pages, until 24 hours after the first such load; the time is kept in the file. */
   private heldBack(count: number, saved: Saved, at: number): boolean {
     if (count * 2 >= saved.pages.length) return false;
-    const since = saved.shortSince ?? 0;
+    const since = typeof saved.shortSince === "number" ? saved.shortSince : 0;
     // A missing or odd time, or one ahead of the clock, starts anew.
     if (!(since >= saved.readAt && since <= at)) this.save({ ...saved, shortSince: at });
     else if (at - since >= HOLD_MS) return false;
@@ -139,12 +139,12 @@ export class PageCopy {
     return true;
   }
 
-  /** Adds the saved pages that the index lacks; a page that is there keeps its text. */
+  /** Adds the saved pages that Confluence did not give last and the index lacks; a page that is there keeps its text. */
   private async fillIn(saved: Saved): Promise<void> {
     this.inUse.set(saved.spaceKey, saved);
     const lacked = saved.pages.filter((p) => !this.isGiven(p.id) && this.opts.knowledge.getChunkCountForSource(`confluence:${p.id}`) === 0);
-    await this.index(saved.spaceKey, async () => lacked);
-    this.opts.log(`confluence:${saved.spaceKey} fills in ${lacked.length} saved pages from ${stamp(saved.readAt)}`);
+    const { pagesIndexed } = await this.index(saved.spaceKey, async () => lacked);
+    this.opts.log(`confluence:${saved.spaceKey} fills in ${pagesIndexed} saved pages from ${stamp(saved.readAt)}`);
   }
 
   /** One sentence for an answer while a saved copy is in use, with the time of the oldest. */
