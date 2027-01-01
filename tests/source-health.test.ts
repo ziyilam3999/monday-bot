@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import os from "node:os";
+import * as path from "node:path";
 import { KnowledgeService } from "../src/knowledge/service";
 import { KnowledgeSourcesDeps, startKnowledgeSources } from "../src/knowledge/startup";
 
@@ -177,5 +180,92 @@ describe("source load health", () => {
       "Confluence is loaded again, 1 pages.",
       `Jira load fault since ${SINCE} (status 400).`,
     ]);
+  });
+});
+
+describe("an owed all-clear over a restart", () => {
+  const BACK = "Confluence is loaded again, 2 pages.";
+  const dirs: string[] = [];
+  afterAll(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+
+  function bot(env: Record<string, string> = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "faults-"));
+    dirs.push(dir);
+    /** One run of the bot; `sent` is what its alerts report at once; with undefined the reports are kept for the test. */
+    const start = async (state: State, sent?: boolean) => {
+      const [got, reports]: [string[], Array<(sent: boolean) => void>] = [[], []];
+      const alert = (text: string, done?: (sent: boolean) => void) => {
+        got.push(text);
+        if (sent !== undefined) done?.(sent);
+        else if (done) reports.push(done);
+      };
+      return { ...(await setup(state, { MONDAY_PAGES_DIR: dir, ...env }, { alert })), alerts: got, reports };
+    };
+    return { file: path.join(dir, "@faults.json"), start };
+  }
+
+  it("a fault that ends while the bot is stopped gives 1 all-clear, each start in it warns", async () => {
+    const b = bot();
+    fs.writeFileSync(`${b.file}.tmp`, "left over");
+    expect((await b.start({ DEMO: GONE() })).alerts).toEqual([DOWN]);
+    expect([fs.readFileSync(b.file, "utf8"), fs.statSync(b.file).mode & 0o777, fs.existsSync(`${b.file}.tmp`)]).toEqual(['["Confluence"]', 0o600, false]);
+    expect((await b.start({ DEMO: GONE() }, true)).alerts).toEqual([DOWN]);
+    const after = await b.start({ DEMO: 2 }, true);
+    await after.tick();
+    expect(after.alerts).toEqual([BACK]);
+    expect((await b.start({ DEMO: 2 }, true)).alerts).toEqual([]);
+  });
+
+  it("a restart in a fault that then ends in the run gives 1 all-clear", async () => {
+    const b = bot();
+    await b.start({ DEMO: GONE() });
+    const h = await b.start({ DEMO: GONE() }, true);
+    for (const DEMO of [GONE(), 2, 2]) await h.tick({ DEMO });
+    expect(h.alerts).toEqual([DOWN, BACK]);
+    expect((await b.start({ DEMO: 2 }, true)).alerts).toEqual([]);
+    fs.chmodSync(path.dirname(b.file), 0o755); // Refused from here on: no file is written.
+    expect((await b.start({ DEMO: GONE() })).alerts).toEqual([DOWN]);
+    expect([fs.readFileSync(b.file, "utf8"), fs.existsSync("@faults.json")]).toEqual(["[]", false]);
+  });
+
+  it("an all-clear that was not sent, or not known to be, comes at the next start", async () => {
+    const b = bot();
+    await b.start({ DEMO: GONE() });
+    for (const sent of [false, undefined, true]) {
+      const h = await b.start({ DEMO: 2 }, sent);
+      await h.tick();
+      expect(h.alerts).toEqual([BACK]);
+    }
+    expect((await b.start({ DEMO: 2 })).alerts).toEqual([]);
+  });
+
+  it.each([GONE(), 2])("a late report of an all-clear leaves the next fault owed, the next load gives %p", async (next) => {
+    const b = bot();
+    const h = await b.start({ DEMO: GONE() });
+    for (const DEMO of [2, GONE(), next]) await h.tick({ DEMO });
+    h.reports[0](true);
+    expect((await b.start({ DEMO: 2 })).alerts).toEqual([BACK]);
+  });
+
+  it("waits until each space and project of the source is read, and keeps the two sources apart", async () => {
+    const b = bot({ CONFLUENCE_SPACES: "DEMO,OTHER,DEMO", JIRA_PROJECTS: "PROJ,LATE,PROJ" });
+    await b.start({ DEMO: GONE(), OTHER: 1, PROJ: GONE(), LATE: 1 });
+    // A second run that warned for Confluence again and was left before PROJ was read.
+    void b.start({ DEMO: GONE(), OTHER: 1, PROJ: new Promise(() => undefined), LATE: 1 });
+    await new Promise((r) => setTimeout(r, 50));
+    const slow = new Promise<number>((resolve) => setTimeout(() => resolve(1), 50));
+    const h = await b.start({ DEMO: 1, OTHER: slow, PROJ: 1, LATE: slow }, true);
+    expect(h.alerts.sort()).toEqual([BACK, "Jira is loaded again, 2 issues."]);
+    expect(fs.readFileSync(b.file, "utf8")).toBe("[]");
+  });
+
+  it("a damaged file, or a folder in its place, counts as none and the bot still warns", async () => {
+    for (const text of ["", "{", "null", "7", "{}", '["confluence"]', '"Confluence"', '["Confl', "\0", undefined]) {
+      const b = bot();
+      if (text === undefined) fs.mkdirSync(b.file);
+      else fs.writeFileSync(b.file, text);
+      expect((await b.start({ DEMO: 2 }, true)).alerts).toEqual([]);
+      expect((await b.start({ DEMO: GONE() })).alerts).toEqual([DOWN]);
+    }
   });
 });

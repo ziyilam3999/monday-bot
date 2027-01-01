@@ -370,7 +370,7 @@ describe("saved Confluence pages", () => {
     expect([near.alerts.length, savedIds().length, near.logs.includes("confluence:DEMO page list much shorter than the saved copy, copy kept")]).toEqual([1, 5, true]);
     await h.tick(ids(2));
     const late = await start({ DEMO: ids(2) }, {}, { from: AT + DAY });
-    expect([late.alerts, savedIds(), late.knowledge.getStatus().documentCount]).toEqual([[], ids(2), 2]);
+    expect([late.alerts, savedIds(), late.knowledge.getStatus().documentCount]).toEqual([["Confluence is loaded again, 2 pages."], ids(2), 2]);
   });
 
   it.each(["x", null, 0, AT + 2 * DAY, String(AT), [AT]])("a start time of %p in the copy starts the 24 hours anew", async (shortSince) => {

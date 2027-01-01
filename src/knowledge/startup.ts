@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { KnowledgeService, IssueLookupOptions } from "./service";
 import { SourceHealth } from "./health";
+import type { Alert } from "./alert";
 import { AppConfig } from "../config/config";
 import {
   ConfluenceSync,
@@ -43,7 +44,7 @@ export interface KnowledgeSourcesDeps {
   scheduler?: Scheduler;
   logger?: KnowledgeSourcesLogger;
   /** Told when a source goes down or is back; defaults to a log line. */
-  alert?: (text: string) => void;
+  alert?: Alert;
   /** Clock for the "since" time and the start time of a saved load (tests). */
   now?: () => number;
 }
@@ -206,12 +207,14 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
       const sync = new ConfluenceSync({ knowledge: deps.knowledge, fetcher, logger });
       confluenceSync = sync;
       confluenceSpaces.push(...spaces);
+      health.expected.set("Confluence", new Set(spaces).size);
       // One text for the check and the write, so a link before ".." cannot split them. Pages of an injected fetcher do not go to the default folder.
       const setting = env.MONDAY_PAGES_DIR?.trim();
       const dir = setting ? path.normalize(setting) : deps.confluenceFetcher ? undefined : defaultPagesDir();
       const refused = dir && preparePagesDir(dir);
       if (refused) log(`Confluence pages are not kept on disk: ${refused}`);
       else if (dir) {
+        health.keepIn(dir);
         pageCopy = new PageCopy({ knowledge: deps.knowledge, fetcher, logger, dir, site: siteRoot, log, now: deps.now });
       }
       for (const space of spaces) {
@@ -256,6 +259,7 @@ export function startKnowledgeSources(deps: KnowledgeSourcesDeps): KnowledgeSour
     const sync = new JiraSync({ knowledge: deps.knowledge, fetcher, logger });
     jiraSync = sync;
     jiraProjects.push(...projects);
+    health.expected.set("Jira", new Set(projects).size);
     for (const project of projects) {
       initialSyncs.push(
         trackInitialSync(loadProject(sync, project))
