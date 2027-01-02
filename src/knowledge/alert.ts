@@ -15,9 +15,12 @@ export interface AlertOptions {
 /** `done` hears, when the sends have ended or run out of time, whether one is known to have gone out. */
 export type Alert = (text: string, done?: (sent: boolean) => void) => void;
 
-/** For Telegram, which shows plain text: no backtick signs, unless the text has nothing else to show. */
+// A code span (kept), or a pair of asterisks on one line that reads as bold; inside, one after a slash or between spaces is text.
+const CODE_OR_BOLD = /(```[\s\S]*?```|`[^`\n]*`)|(?<![\p{L}\p{N}*/])\*(?!\s)((?:`[^`\n]*`|[^*`\n]|(?<=\/)\*|(?<= )\*(?= ))+)(?<![\s/])\*(?![\p{L}\p{N}*/])/gu;
+
+/** For Telegram, which shows plain text: no bold marks and no backtick signs, unless the text has nothing else to show. */
 export function withoutTicks(text: string): string {
-  const plain = text.replaceAll("`", "");
+  const plain = text.replace(CODE_OR_BOLD, (_, code, bold) => code ?? bold).replaceAll("`", "");
   return plain.trim() ? plain : text;
 }
 

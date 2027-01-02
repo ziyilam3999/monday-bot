@@ -47,7 +47,7 @@ describe("load alert", () => {
     const text = "*commit* `1a2b`\nis _in_";
     for (const t of [text, "```"]) h.alert(t);
     await settle();
-    expect(h.telegram).toEqual([[4242, "*commit* 1a2b\nis _in_"], [4242, "```"]]);
+    expect(h.telegram).toEqual([[4242, "commit 1a2b\nis _in_"], [4242, "```"]]);
     expect(h.slack).toEqual([["U0FIXTURE", text], ["U0FIXTURE", "```"]]);
     expect(h.logs.slice(1)).toEqual([`alert: ${text}`, "alert: ```"]);
   });

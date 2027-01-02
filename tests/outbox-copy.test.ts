@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { runMonday } from "../src/index";
+import { withoutTicks } from "../src/knowledge/alert";
 import { REPORT_THREAD_TEXT } from "../src/slack/adapter";
 import { Outbox, telegramCopy } from "../src/slack/outbox";
 import { HttpTelegramTransport, TelegramFetch, TgUpdate } from "../src/telegram/transport";
@@ -72,10 +73,23 @@ describe("outbox copy", () => {
     await box.tick();
     const kept = ["sent", "copied"].map((f) => JSON.parse(fs.readFileSync(path.join(dir, f, "a.json"), "utf8")).text);
     expect([sent, ...posts, ...kept]).toEqual([["waited 1a2b", "commit 1a2b3c4 is in"], ...Array(3).fill("commit `1a2b3c4` is in")]);
-    const odd = [["*no* _sign_", "*no* _sign_"], ["one ` alone", "one  alone"], ["```\nthree\n```", "\nthree\n"], ["```", "```"], ["` \n `", "` \n `"]];
+    const odd = [["*no* _sign_", "no _sign_"], ["one ` alone", "one  alone"], ["```\nthree\n```", "\nthree\n"], ["```", "```"], ["` \n `", "` \n `"]];
     sent.length = 0;
     for (const [text] of odd) await telegram(text);
     expect(sent).toEqual(odd.map(([, copy]) => copy));
+  });
+
+  it("takes the bold marks out of a Telegram text and leaves each other asterisk", () => {
+    const bold = [
+      ['🔴 *Test red: shop-api, "a guest places an order" (orders/F2)*\nCommit `a1b2c3d`.', '🔴 Test red: shop-api, "a guest places an order" (orders/F2)\nCommit a1b2c3d.'],
+      ['✅ *Fixed: shop-api, "a guest places an order" (orders/F2)* is green again.', '✅ Fixed: shop-api, "a guest places an order" (orders/F2) is green again.'],
+      ["⚪ *A message about the tests was held back.* The owner of the tests is looking.", "⚪ A message about the tests was held back. The owner of the tests is looking."],
+      ["*a* and (*b*), _*c*_ *`d*e`*", "a and (b), _c_ d*e"],
+      ["*GET /x/* and 2 * 3* a *b and *c* d e*", "GET /x/* and 2 * 3 a *b and c d e*"],
+    ];
+    const kept = ["2 * 3 * 4", "a * b*", "*a * b", "lone *a", "a*b*", "*a*b", "*** **b** ****1234 *", "*one\ntwo*", "/u/*/r/*/x", "*a*/b", "/*a* b", "2*a*", "*a*2", "体*a*", "*a*体", "½*a*", "*a*½", "**a*", "*a**", "*\ta*", "*a\t*", "*.ts and src/*"];
+    const code = [["`*a*`", "*a*"], ["```\n*a*\n``` *b* ```c```", "\n*a*\n b c"], ["`*a*\nb`", "a\nb"], ["*`a\nb`*", "*a\nb*"]];
+    for (const [text, plain] of [...bold, ...kept.map((t) => [t, t]), ...code]) expect(withoutTicks(text)).toBe(plain);
   });
 
   it("tells of a failed copy and does not send it again; the post is not touched", async () => {
